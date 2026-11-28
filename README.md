@@ -2,7 +2,7 @@
 
 StockAlerts is a portfolio dashboard and market monitoring tool I built to understand what drives my portfolio’s returns and automate market monitoring. It uses Python, Flask, and GitHub Actions to collect market data, compare returns with SPY, and send price and valuation alerts through Discord.
 
-**[Open the public demo](https://stock-alerts-9w0q.onrender.com/public)** · [Maintainer guide](docs/maintainer-guide.md)
+**[Open the public demo](https://stock-alerts-9w0q.onrender.com/public)** · [Maintainer guide](docs/maintainer-guide.md) · **[Substack][(https://stock-alerts-9w0q.onrender.com/public)](https://substack.com/@markkondoskal)**
 
 ## Explore the demo
 
