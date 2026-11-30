@@ -1,7 +1,5 @@
 {
-  "vix": {
-    "up_25": "2026-11-28"
-  },
-  "fear_greed_state": "extreme_fear",
-  "vix_last_price": 23.809999465942383
+  "vix": {},
+  "fear_greed_state": "normal",
+  "vix_last_price": 22.059999465942383
 }
