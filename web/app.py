@@ -620,23 +620,24 @@ def _prepared_result(section, key, us, dk):
     from prepared import select
     result = select(_prepared_bundle(), section, key, us, dk)
     if result is not None:
-        if section == 'analytics' and 'drivers' not in result:
+        if section == 'analytics' and not result.get('drivers'):
             from performance_drivers import drivers
             parts = key.split(':')
             result = {**result, **drivers(result.get('performance', []), parts[0], parts[1], parts[2] == '1', _private_csv)}
         if section == 'public':
-            if any('return_since_cost_pct' not in row or 'cost_per_share' not in row for row in result.get('holdings', [])):
+            if any('return_since_cost_pct' not in row or 'cost_per_share' not in row or 'current_price' not in row for row in result.get('holdings', [])):
                 private = select(_prepared_bundle(), 'private', key, us, dk)
                 if private is None:
                     return None
                 returns = {row['ticker']: {'return_since_cost_pct': row.get('return_since_cost_pct'),
-                                          'cost_per_share': row.get('average_cost_per_share')}
+                                          'cost_per_share': row.get('average_cost_per_share'),
+                                          'current_price': row.get('current_price')}
                            for row in private.get('holdings', [])}
                 result = {**result, 'holdings': [
-                    {**row, **returns.get(row['ticker'], {'return_since_cost_pct': None, 'cost_per_share': None})}
+                    {**row, **returns.get(row['ticker'], {'return_since_cost_pct': None, 'cost_per_share': None, 'current_price': None})}
                     for row in result.get('holdings', [])
                 ]}
-            fields = {'ticker', 'sector', 'currency', 'allocation_pct', 'return_since_cost_pct', 'cost_per_share'}
+            fields = {'ticker', 'sector', 'currency', 'allocation_pct', 'return_since_cost_pct', 'cost_per_share', 'current_price'}
             result = {**result, 'holdings': [
                 {name: value for name, value in row.items() if name in fields}
                 for row in result.get('holdings', [])

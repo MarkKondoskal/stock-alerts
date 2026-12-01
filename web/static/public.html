@@ -496,6 +496,7 @@
                                 <th>Ticker</th>
                                 <th>Sector</th>
                                 <th>Avg. cost / share</th>
+                                <th title="Latest available closing price in the selected currency">Share price</th>
                                 <th>Return since cost</th>
                                 <th>Allocation</th>
                             </tr>
@@ -512,7 +513,7 @@
             </div>
 
             <p class="public-muted">
-                Holding returns compare latest market value with recorded open-position cost. Returns are
+                Share prices are latest available closing prices in the selected currency, not live quotes. Holding returns compare latest market value with recorded open-position cost. Returns are
                 price-only, and do not include dividends. No share counts, position
                 dollar values, or total invested amounts are published.
             </p>
@@ -582,7 +583,7 @@
         </footer>
     </main>
 
-    <script src="/static/stock_upgrades.js?v=trade-feed-2" defer></script><script src="/static/watchlist_ui.js?v=2" defer></script><script src="/static/drivers_ui.js?v=1" defer></script><script src="/static/research.js?v=1" defer></script><script src="/static/public.js?v=public-loading-1" defer></script>
+    <script src="/static/stock_upgrades.js?v=trade-feed-2" defer></script><script src="/static/watchlist_ui.js?v=2" defer></script><script src="/static/drivers_ui.js?v=1" defer></script><script src="/static/research.js?v=1" defer></script><script src="/static/public.js?v=prices-drivers-1" defer></script>
     <script src="/static/sentiment_ui.js?v=trade-journal-1" defer></script>
 </body>
 </html>

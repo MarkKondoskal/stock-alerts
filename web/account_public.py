@@ -121,6 +121,7 @@ def snapshot(us,dk,account,currency="USD",include_etfs=False):
         for row in holdings.values():
             result.append({'ticker':row['ticker'],'sector':row['sector'],
                            'currency':row['currency'],
+                           'current_price':round(row['market_value_private']/row['quantity_private'],4),
                            'cost_per_share':round(row['cost_basis_private']/row['quantity_private'],4)
                                if row['cost_known'] and row['quantity_private'] > 0 else None,
                            'return_since_cost_pct':round(100*(row['market_value_private']/row['cost_basis_private']-1),2)
@@ -129,7 +130,7 @@ def snapshot(us,dk,account,currency="USD",include_etfs=False):
         for ticker in sorted(missing):
             if ticker not in holdings:
                 item = next(p for p in positions if p['ticker']==ticker)
-                result.append({'ticker':ticker,'sector':item['sector'],'currency':currency,'allocation_pct':None,'return_since_cost_pct':None,'cost_per_share':None})
+                result.append({'ticker':ticker,'sector':item['sector'],'currency':currency,'allocation_pct':None,'return_since_cost_pct':None,'cost_per_share':None,'current_price':None})
         result.sort(key=lambda x: (x['allocation_pct'] is None,-(x['allocation_pct'] or 0)))
         return {'holdings':result,'sectors':[{'sector':s,'allocation_pct':round(100*v/total,2)} for s,v in sorted(sector_values.items(),key=lambda x:-x[1])] if total else [],
                 'basis':'latest market value','missing_tickers':sorted(missing),
