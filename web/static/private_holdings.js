@@ -182,7 +182,12 @@ window.loadPrivateHoldings=async function(){
 };
 function privateUpdateAll(){window.loadPrivateHoldings().catch(e=>toast(e.message,'error'));}
 for(const b of document.querySelectorAll('[data-private-account]'))b.addEventListener('click',()=>{
-    privateHoldingsState.account=b.dataset.privateAccount;privateSelectButtons('[data-private-account]',privateHoldingsState.account);privateUpdateAll();
+    if (privateHoldingsState.account === b.dataset.privateAccount) return;
+    privateHoldingsState.account=b.dataset.privateAccount;
+    privateHoldingsState.currency=privateHoldingsState.account==='dk'?'DKK':'USD';
+    privateSelectButtons('[data-private-account]',privateHoldingsState.account);
+    privateSelectButtons('[data-private-currency]',privateHoldingsState.currency);
+    privateUpdateAll();
 });
 for(const b of document.querySelectorAll('[data-private-currency]'))b.addEventListener('click',()=>{
     privateHoldingsState.currency=b.dataset.privateCurrency;privateSelectButtons('[data-private-currency]',privateHoldingsState.currency);privateUpdateAll();

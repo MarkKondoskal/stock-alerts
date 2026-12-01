@@ -1485,6 +1485,12 @@ function selectAccount(account) {
     if (!['combined', 'us', 'dk'].includes(account) || selectedAccount === account) return;
 
     selectedAccount = account;
+    selectedCurrency = account === 'dk' ? 'DKK' : 'USD';
+    for (const button of document.querySelectorAll('.currency-option')) {
+        const active = button.dataset.currency === selectedCurrency;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+    }
 
     setAccountStatus(`Loading ${ACCOUNT_LABELS[account]} holdings and performance…`);
 
