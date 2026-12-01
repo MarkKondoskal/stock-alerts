@@ -625,16 +625,18 @@ def _prepared_result(section, key, us, dk):
             parts = key.split(':')
             result = {**result, **drivers(result.get('performance', []), parts[0], parts[1], parts[2] == '1', _private_csv)}
         if section == 'public':
-            if any('return_since_cost_pct' not in row for row in result.get('holdings', [])):
+            if any('return_since_cost_pct' not in row or 'cost_per_share' not in row for row in result.get('holdings', [])):
                 private = select(_prepared_bundle(), 'private', key, us, dk)
                 if private is None:
                     return None
-                returns = {row['ticker']: row.get('return_since_cost_pct') for row in private.get('holdings', [])}
+                returns = {row['ticker']: {'return_since_cost_pct': row.get('return_since_cost_pct'),
+                                          'cost_per_share': row.get('average_cost_per_share')}
+                           for row in private.get('holdings', [])}
                 result = {**result, 'holdings': [
-                    {**row, 'return_since_cost_pct': returns.get(row['ticker'])}
+                    {**row, **returns.get(row['ticker'], {'return_since_cost_pct': None, 'cost_per_share': None})}
                     for row in result.get('holdings', [])
                 ]}
-            fields = {'ticker', 'sector', 'currency', 'allocation_pct', 'return_since_cost_pct'}
+            fields = {'ticker', 'sector', 'currency', 'allocation_pct', 'return_since_cost_pct', 'cost_per_share'}
             result = {**result, 'holdings': [
                 {name: value for name, value in row.items() if name in fields}
                 for row in result.get('holdings', [])

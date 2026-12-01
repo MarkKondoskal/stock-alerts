@@ -358,7 +358,7 @@ function renderHoldings(payload) {
 
         .map(h => holdingRow(h)).join("")
 
-        : `<tr><td colspan="4" class="public-empty">No holdings available.</td></tr>`;
+        : `<tr><td colspan="5" class="public-empty">No holdings available.</td></tr>`;
 
 }
 
@@ -378,11 +378,12 @@ function holdingRow(h) {
 
         <td>${escapeHtml(h.sector || "—")}</td>
 
+        <td class="public-number">${formatPrice(h.cost_per_share, h.currency)}</td>
+        <td class="public-number ${color}">${text}</td>
         <td><div class="public-allocation"><span class="public-number">${allocation === null ? "—" : `${formatNumber(allocation)}%`}</span>
 
             <div class="public-allocation-track"><div class="public-allocation-fill" style="width:${Math.max(0, Math.min(100,allocation || 0))}%"></div></div></div></td>
 
-        <td class="public-number ${color}">${text}</td>
     </tr>`;
 
 }
