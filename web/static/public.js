@@ -55,6 +55,8 @@ const elements = {
 let cachedPortfolio = null;
 
 let cachedWatchlist = null;
+let watchlistLoadedAt = 0;
+let watchlistPending = null;
 
 
 
@@ -294,6 +296,8 @@ function activateTab(tabName, moveFocus = false) {
         if (item) item.hidden = tabName !== 'holdings';
 
     }
+
+    if (tabName === 'watchlist' && Date.now() - watchlistLoadedAt >= 30000) loadDashboard();
 
     if (tabName === 'research') window.Research.load('public');
     if (tabName === 'sentiment') window.StockSentiment?.load('public');
@@ -754,7 +758,14 @@ function renderWatchlist(payload) {
 
 
 
-async function loadDashboard() {
+function loadDashboard() {
+    if (!watchlistPending) {
+        watchlistPending = loadWatchlistData().finally(() => { watchlistPending = null; });
+    }
+    return watchlistPending;
+}
+
+async function loadWatchlistData() {
 
     setLoading(true);
 
@@ -771,6 +782,7 @@ async function loadDashboard() {
     if (watchlistResult.status === "fulfilled") {
 
         cachedWatchlist = watchlistResult.value;
+        watchlistLoadedAt = Date.now();
 
         renderWatchlist(cachedWatchlist);
 
@@ -828,7 +840,9 @@ async function loadDashboard() {
 
 
 
-elements.refreshButton.addEventListener("click", loadDashboard);
+elements.refreshButton.addEventListener("click", () => {
+    if (!elements.watchlistPanel.hidden) loadDashboard();
+});
 
 
 
@@ -844,7 +858,7 @@ elements.refreshButton.addEventListener("click", loadDashboard);
 
 activateTab("holdings");
 
-loadDashboard();
+// Watchlist loads on first visit, after the visible holdings have priority.
 
 
 
@@ -1368,6 +1382,8 @@ function initializeGainersSelector() {
 elements.refreshButton.addEventListener("click", () => {
 
     if (!elements.tradeActivityPanel.hidden) window.loadPublicTradeActivity(selectedAccount);
+
+    if (elements.holdingsPanel.hidden) return;
 
     analyticsRequests.clear();
 

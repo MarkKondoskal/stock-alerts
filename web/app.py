@@ -698,9 +698,12 @@ def watchlist_market_get():
 def _account_documents():
     # Only public reads are cached; authenticated views read through after edits.
     def build():
-        us, _ = get_file("portfolio/merrill_portfolio.json", data=True)
-        dk, _ = get_file("portfolio/nordnet_portfolio.json", data=True)
-        return us, dk
+        from concurrent.futures import ThreadPoolExecutor
+        # Independent GitHub reads overlap; both must succeed before returning.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            us = pool.submit(get_file, "portfolio/merrill_portfolio.json", data=True)
+            dk = pool.submit(get_file, "portfolio/nordnet_portfolio.json", data=True)
+            return us.result()[0], dk.result()[0]
     if request.path.startswith('/api/public/'):
         from public_cache import cached
         cfg = config()
