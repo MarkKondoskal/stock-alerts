@@ -358,7 +358,7 @@ function renderHoldings(payload) {
 
         .map(h => holdingRow(h)).join("")
 
-        : `<tr><td colspan="6" class="public-empty">No holdings available.</td></tr>`;
+        : `<tr><td colspan="4" class="public-empty">No holdings available.</td></tr>`;
 
 }
 
@@ -368,6 +368,10 @@ function holdingRow(h) {
 
     const allocation = h.allocation_pct == null ? null : Number(h.allocation_pct);
 
+    const value = h.return_since_cost_pct == null ? null : Number(h.return_since_cost_pct);
+    const valid = value !== null && Number.isFinite(value);
+    const text = valid ? (value > 0 ? "+" : "") + formatNumber(value) + "%" : "—";
+    const color = valid && value > 0 ? "return-positive" : valid && value < 0 ? "return-negative" : "";
     return `<tr>
 
         <td class="public-ticker">${escapeHtml(h.ticker || "—")}</td>
@@ -378,6 +382,7 @@ function holdingRow(h) {
 
             <div class="public-allocation-track"><div class="public-allocation-fill" style="width:${Math.max(0, Math.min(100,allocation || 0))}%"></div></div></div></td>
 
+        <td class="public-number ${color}">${text}</td>
     </tr>`;
 
 }

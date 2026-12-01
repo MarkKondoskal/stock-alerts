@@ -624,6 +624,21 @@ def _prepared_result(section, key, us, dk):
             from performance_drivers import drivers
             parts = key.split(':')
             result = {**result, **drivers(result.get('performance', []), parts[0], parts[1], parts[2] == '1', _private_csv)}
+        if section == 'public':
+            if any('return_since_cost_pct' not in row for row in result.get('holdings', [])):
+                private = select(_prepared_bundle(), 'private', key, us, dk)
+                if private is None:
+                    return None
+                returns = {row['ticker']: row.get('return_since_cost_pct') for row in private.get('holdings', [])}
+                result = {**result, 'holdings': [
+                    {**row, 'return_since_cost_pct': returns.get(row['ticker'])}
+                    for row in result.get('holdings', [])
+                ]}
+            fields = {'ticker', 'sector', 'currency', 'allocation_pct', 'return_since_cost_pct'}
+            result = {**result, 'holdings': [
+                {name: value for name, value in row.items() if name in fields}
+                for row in result.get('holdings', [])
+            ]}
         # Explicit public projections: the private bundle is never an API response.
         allowed = ({'holdings', 'sectors', 'basis', 'missing_tickers', 'quote_dates',
                     'market_data_through', 'stale_tickers', 'as_of', 'positions_as_of',

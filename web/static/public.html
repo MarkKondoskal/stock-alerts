@@ -496,11 +496,12 @@
                                 <th>Ticker</th>
                                 <th>Sector</th>
                                 <th>Allocation</th>
+                                <th>Return since cost</th>
                             </tr>
                         </thead>
                         <tbody id="holdingsBody">
                             <tr>
-                                <td colspan="6" class="public-empty">
+                                <td colspan="4" class="public-empty">
                                     Loading holdings…
                                 </td>
                             </tr>
@@ -510,7 +511,7 @@
             </div>
 
             <p class="public-muted">
-                Allocation is based on available latest market prices. Returns are
+                Holding returns compare latest market value with recorded open-position cost. Returns are
                 price-only, and do not include dividends. No share counts, position
                 dollar values, or total invested amounts are published.
             </p>
@@ -544,7 +545,7 @@
                         </thead>
                         <tbody id="watchlistBody">
                             <tr>
-                                <td colspan="6" class="public-empty">
+                                <td colspan="4" class="public-empty">
                                     Loading watchlist…
                                 </td>
                             </tr>
@@ -580,7 +581,7 @@
         </footer>
     </main>
 
-    <script src="/static/stock_upgrades.js?v=trade-feed-2" defer></script><script src="/static/watchlist_ui.js?v=2" defer></script><script src="/static/drivers_ui.js?v=1" defer></script><script src="/static/research.js?v=1" defer></script><script src="/static/public.js?v=performance-drivers-1" defer></script>
+    <script src="/static/stock_upgrades.js?v=trade-feed-2" defer></script><script src="/static/watchlist_ui.js?v=2" defer></script><script src="/static/drivers_ui.js?v=1" defer></script><script src="/static/research.js?v=1" defer></script><script src="/static/public.js?v=holding-returns-1" defer></script>
     <script src="/static/sentiment_ui.js?v=trade-journal-1" defer></script>
 </body>
 </html>
