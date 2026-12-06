@@ -125,6 +125,23 @@ def _metric_value(info, metric):
     keys = {"FxPE": "forwardPE", "PE": "trailingPE", "P/S": "priceToSalesTrailing12Months"}
     return _positive_number(info.get(keys[metric]))
 
+def _session_timestamp(value):
+    """Normalize Yahoo epoch seconds and yfinance's timezone-aware timestamps."""
+    # Formatted history metadata returns pandas.Timestamp, not an epoch number.
+    # Never assume a timezone for a naive datetime or accept NaT.
+    timestamp = getattr(value, 'timestamp', None)
+    if callable(timestamp):
+        try:
+            if value.utcoffset() is None:
+                return None
+            value = timestamp()
+        except (AttributeError, TypeError, ValueError, OverflowError, OSError):
+            return None
+    if isinstance(value, bool):
+        return None
+    return _positive_number(value)
+
+
 def session_prices(ticker, now=None):
     """Only a complete exchange-local daily bar for today can trigger a price alert."""
     now = now or datetime.now(timezone.utc)
@@ -141,7 +158,7 @@ def session_prices(ticker, now=None):
             return current, low
 
     regular = ticker.get_history_metadata().get('currentTradingPeriod', {}).get('regular', {})
-    start, end = _positive_number(regular.get('start')), _positive_number(regular.get('end'))
+    start, end = _session_timestamp(regular.get('start')), _session_timestamp(regular.get('end'))
     if start is not None and end is not None and start < end:
         if not start <= now.timestamp() < end:
             return None, None
