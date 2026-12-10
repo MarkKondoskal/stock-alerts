@@ -8,17 +8,17 @@
         "value": 337.476
     },
     "DFEDTARL": {
-        "date": "2026-10-28",
-        "value": 3.75
-    },
-    "DFEDTARU": {
-        "date": "2026-10-28",
+        "date": "2026-12-09",
         "value": 4.0
     },
+    "DFEDTARU": {
+        "date": "2026-12-09",
+        "value": 4.25
+    },
     "FED_FUNDS_TARGET_RANGE": {
-        "date": "2026-10-28",
-        "lower": 3.75,
-        "upper": 4.0
+        "date": "2026-12-09",
+        "lower": 4.0,
+        "upper": 4.25
     },
     "ICSA": {
         "date": "2026-11-28",
