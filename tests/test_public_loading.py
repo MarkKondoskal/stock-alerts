@@ -1,5 +1,6 @@
 """Offline checks for overlapping reads and edit-safe caching."""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event, Barrier
 from unittest.mock import patch
@@ -8,6 +9,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'web'))
 import public_cache as cache
 import app
+from prepared import PATH, digest
 
 class PublicLoading(unittest.TestCase):
     def setUp(self): cache.clear()
@@ -79,5 +81,42 @@ class PublicLoading(unittest.TestCase):
             us, dk = app._account_documents()
         self.assertIn('merrill', us['source'])
         self.assertIn('nordnet', dk['source'])
+
+    def test_public_analytics_reads_bundle_and_accounts_together(self):
+        us, dk = {'positions': [], 'account': 'us'}, {'positions': [], 'account': 'dk'}
+        snapshot = {'holdings': []}
+        ytd = {'period': 'YTD', 'drivers': [{'ticker': 'TEST'}]}
+        documents = {
+            'portfolio/merrill_portfolio.json': us,
+            'portfolio/nordnet_portfolio.json': dk,
+            PATH: {
+                'schema': 1,
+                'generated_at': datetime.now(timezone.utc).isoformat(),
+                'accounts': [digest(us), digest(dk)],
+                'public': {'combined:USD:0': snapshot},
+                'analytics': {'combined:USD:0:YTD': ytd},
+            },
+        }
+        client = app.app.test_client()
+        for path, expected in (
+            ('/api/public/analytics/snapshot', snapshot),
+            ('/api/public/analytics?period=YTD', ytd),
+        ):
+            with self.subTest(path=path):
+                cache.clear()
+                barrier = Barrier(3)
+
+                def read(path, data=False):
+                    self.assertTrue(data)
+                    barrier.wait(timeout=3)
+                    return documents[path], 'sha'
+
+                with patch.object(app, 'get_file', side_effect=read) as mock_read:
+                    for _ in range(2):
+                        response = client.get(path)
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(response.json, expected)
+                        self.assertEqual(response.headers['Cache-Control'], 'public, max-age=60')
+                    self.assertEqual(mock_read.call_count, 3)
 
 if __name__ == '__main__': unittest.main()
