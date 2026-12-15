@@ -1,6 +1,10 @@
 name: Prepare dashboard snapshots
 on:
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      STOCKALERTS_DATA_TOKEN:
+        required: true
   schedule:
     - cron: '7 7-23 * * 1-5'
 permissions:
