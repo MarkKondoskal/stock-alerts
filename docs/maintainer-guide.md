@@ -107,7 +107,7 @@ Application definitions are in [`.github/workflows/`](../.github/workflows/). Sc
 | Workflow | Schedule / trigger | Responsibility |
 |---|---|---|
 | Stock & Sentiment Alert Pipeline | Every 15 minutes, 07:00–21:59 UTC, Monday–Friday; manual | Scan targets, preserve attempt history, publish target changes, run sentiment checks |
-| Prepare dashboard snapshots | Hourly at minute 7, 07:00–23:00 UTC, Monday–Friday; manual | Prepare dashboard and watchlist market data |
+| Prepare dashboard snapshots | Hourly at minute 7, 07:00–23:00 UTC, Monday–Friday, plus manual runs and weekday recovery | Prepare dashboard and watchlist market data |
 | Watchlist Manager | Manual | Add/remove/list targets or post Discord status |
 | Portfolio Earnings Report | Hourly; manual | Report available portfolio earnings using legacy portfolio records |
 | US Economic Data Monitor | Hourly, Monday–Friday; manual | Check economic readings and FOMC information |
@@ -115,6 +115,8 @@ Application definitions are in [`.github/workflows/`](../.github/workflows/). Sc
 | Marks Portfolio Manager | Manual | Maintain the separate legacy portfolio model |
 | Application regression tests | Pushes and pull requests | Run Python and JavaScript tests without production secrets |
 | Daily Portfolio Performance *(private repository)* | 23:15 UTC, Monday–Friday; manual | Rebuild account/combined histories and attribution inputs |
+
+On weekdays, scheduled **Portfolio Earnings Report** runs check the default holdings snapshot against the dashboard's age and account checks. If the snapshot is missing, expired, empty, unreadable, or mismatched, the **recover-dashboard** job calls the same preparation workflow with a fresh private checkout. Check the earnings run for the recovery result. Both schedules can be delayed.
 
 ## Managing targets
 

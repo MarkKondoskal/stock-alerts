@@ -616,9 +616,11 @@ def _prepared_bundle():
     return cached(('prepared', cfg['data_repo'], cfg['data_branch'], cfg['token']), read)
 
 
-def _prepared_result(section, key, us, dk):
+def _prepared_result(section, key, us, dk, bundle=None):
     from prepared import select
-    result = select(_prepared_bundle(), section, key, us, dk)
+    if bundle is None:
+        bundle = _prepared_bundle()
+    result = select(bundle, section, key, us, dk)
     if result is not None:
         if section == 'analytics' and not result.get('drivers'):
             from performance_drivers import drivers
@@ -626,7 +628,7 @@ def _prepared_result(section, key, us, dk):
             result = {**result, **drivers(result.get('performance', []), parts[0], parts[1], parts[2] == '1', _private_csv)}
         if section == 'public':
             if any('return_since_cost_pct' not in row or 'cost_per_share' not in row or 'current_price' not in row for row in result.get('holdings', [])):
-                private = select(_prepared_bundle(), 'private', key, us, dk)
+                private = select(bundle, 'private', key, us, dk)
                 if private is None:
                     return None
                 returns = {row['ticker']: {'return_since_cost_pct': row.get('return_since_cost_pct'),
@@ -712,6 +714,17 @@ def _account_documents():
     return build()
 
 
+def _public_analytics_inputs():
+    from concurrent.futures import ThreadPoolExecutor
+
+    # Fetch independently, then validate the prepared result against both
+    # account documents. Keep request-scoped cache selection on this thread.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        bundle = pool.submit(_prepared_bundle)
+        us, dk = _account_documents()
+        return us, dk, bundle.result()
+
+
 def _private_csv(path):
     """Read an allowlisted CSV from the private repository, server-side only."""
     if path not in (
@@ -758,9 +771,9 @@ def public_analytics_get():
         return jsonify({"error": "Invalid account or period."}), 400
     try:
         from account_public import analytics
-        us, dk = _account_documents()
+        us, dk, bundle = _public_analytics_inputs()
         key = f'{account}:{currency}:{int(include_etfs)}:{period}'
-        result = _prepared_result('analytics', key, us, dk)
+        result = _prepared_result('analytics', key, us, dk, bundle=bundle)
         response = jsonify(result if result is not None else analytics(us, dk, account, period, _private_csv, currency=currency, include_etfs=include_etfs))
         response.headers["Cache-Control"] = "public, max-age=60"
         return response
@@ -779,9 +792,9 @@ def public_analytics_snapshot_get():
         return jsonify({"error": "Invalid account, currency or ETF mode."}), 400
     try:
         from account_public import snapshot
-        us, dk = _account_documents()
+        us, dk, bundle = _public_analytics_inputs()
         key = f'{account}:{currency}:{int(etf_mode == "included")}'
-        prepared_result = _prepared_result('public', key, us, dk)
+        prepared_result = _prepared_result('public', key, us, dk, bundle=bundle)
         response = jsonify(prepared_result if prepared_result is not None else snapshot(us, dk, account, currency=currency, include_etfs=(etf_mode == "included")))
         response.headers["Cache-Control"] = "public, max-age=60"
         return response

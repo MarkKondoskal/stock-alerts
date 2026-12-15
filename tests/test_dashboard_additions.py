@@ -13,11 +13,38 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT/'web')]
 import app
 from alerts import alert_history, publish_dashboard_data, prepare_dashboard
+from alerts.snapshot_due import snapshot_due
 from prepared import digest, select, pack, unpack
 from watchlist_market import enrich, quote
 
 
 class DashboardAdditions(unittest.TestCase):
+    def test_backup_refresh_uses_dashboard_freshness_and_account_checks(self):
+        now = datetime(2026, 12, 15, 12, tzinfo=timezone.utc)
+        bundle = {
+            'schema': 1, 'generated_at': now.isoformat(),
+            'accounts': [digest({}), digest({})],
+            'public': {'combined:USD:0': {'holdings': [{'ticker': 'TEST'}]}},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout = Path(tmp)
+            portfolio = checkout / 'portfolio'
+            portfolio.mkdir()
+            us = portfolio / 'merrill_portfolio.json'
+            us.write_text('{}')
+            (portfolio / 'nordnet_portfolio.json').write_text('{}')
+            snapshot = portfolio / 'dashboard_snapshot.json'
+            self.assertTrue(snapshot_due(checkout, now))
+            self.assertFalse(snapshot_due(checkout, now + timedelta(days=4)))
+            snapshot.write_text('broken')
+            self.assertTrue(snapshot_due(checkout, now))
+            snapshot.write_text(json.dumps(pack(bundle)))
+            self.assertFalse(snapshot_due(checkout, now + timedelta(hours=2)))
+            self.assertTrue(snapshot_due(checkout, now + timedelta(hours=2, seconds=1)))
+            self.assertTrue(snapshot_due(checkout, now - timedelta(minutes=1)))
+            us.write_text('{"positions":[]}')
+            self.assertTrue(snapshot_due(checkout, now))
+
     def test_directional_proximity_and_missing_metrics(self):
         targets = {'price_targets': [80], 'valuation_targets': {'PE': {'buy': [20], 'trim': [40]}}}
         result = enrich(targets, {'price': 100, 'valuations': {'PE': 25}})
