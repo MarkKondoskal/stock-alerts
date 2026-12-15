@@ -1,5 +1,7 @@
 {
-  "vix": {},
+  "vix": {
+    "up_25": "2026-12-15"
+  },
   "fear_greed_state": "extreme_fear",
-  "vix_last_price": 23.25
+  "vix_last_price": 24.610000610351562
 }
