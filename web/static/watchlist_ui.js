@@ -4,7 +4,8 @@
   function price(market = {}) {
     const value = finite(market.price) ? `${esc(market.currency || '')} ${market.price.toLocaleString(undefined, {maximumFractionDigits: 2})}` : 'Unavailable';
     const when = market.price_as_of ? new Date(market.price_as_of).toLocaleString() : market.fetched_at ? `Fetched ${new Date(market.fetched_at).toLocaleString()}; quote time unavailable` : 'Waiting for market-data update';
-    return `${value}<small class="watch-market-date">${esc(when)}</small>`;
+    const saved = market.snapshot_delayed ? 'Saved data · ' : '';
+    return `${value}<small class="watch-market-date">${esc(saved + when)}</small>`;
   }
   function valuations(market = {}) {
     return [['PE','P/E'],['FxPE','Forward P/E'],['P/S','P/S']].map(([key, label]) =>

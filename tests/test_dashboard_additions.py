@@ -104,6 +104,37 @@ class DashboardAdditions(unittest.TestCase):
         self.assertEqual(response.json['X']['price_targets'], [10])
         self.assertIsNone(response.json['X']['proximity'][0]['change_pct'])
 
+    def test_watchlist_route_keeps_delayed_snapshot_quotes_and_valuations(self):
+        now = datetime(2026, 12, 15, 11, tzinfo=timezone.utc)
+        fetched_at = '2026-12-15T03:31:00+00:00'
+        observed_at = '2026-12-14T21:00:00+00:00'
+        targets = {'X': {'price_targets': [90], 'valuation_targets': {}}}
+        market = {'price': 100, 'currency': 'USD', 'valuations': {'PE': 20},
+                  'price_as_of': observed_at, 'fetched_at': fetched_at}
+        bundle = {'schema': 1, 'generated_at': fetched_at, 'watchlist': {'X': market},
+                  'public': {'X': {'holdings': []}}}
+        with patch.object(app, 'get_file', return_value=(targets, 'sha')), \
+             patch.object(app, '_prepared_bundle', return_value=bundle), \
+             patch('prepared.datetime', wraps=datetime) as clock:
+            clock.now.return_value = now
+            response = app.app.test_client().get('/api/public/watchlist-market')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json['X']['market'], {**market, 'snapshot_delayed': True})
+        self.assertEqual(response.json['X']['proximity'][0]['change_pct'], -10)
+        self.assertIsNone(select(bundle, 'public', 'X', now=now))
+        self.assertNotIn('snapshot_delayed', market)
+
+    def test_watchlist_expires_old_quotes_and_outdated_snapshots(self):
+        now = datetime(2026, 12, 15, 11, tzinfo=timezone.utc)
+        market = {'price': 100, 'valuations': {'PE': 20},
+                  'price_as_of': (now - timedelta(days=6)).isoformat()}
+        bundle = {'schema': 1, 'generated_at': now.isoformat(), 'watchlist': {'X': market}}
+        selected = select(bundle, 'watchlist', 'X', now=now)
+        self.assertIsNone(selected['price'])
+        self.assertTrue(selected['stale_price'])
+        self.assertEqual(selected['valuations'], {'PE': 20})
+        self.assertIsNone(select(bundle, 'watchlist', 'X', now=now + timedelta(days=6)))
+
     def test_generator_builds_all_modes_from_one_history_download(self):
         with tempfile.TemporaryDirectory() as tmp:
             checkout = Path(tmp)
