@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'web'))
 from account_public import _select_period, public_period
 from performance_files import read_history
 from app import app
-from economic_calendar import fomc_actual, parse_rows
+from economic_calendar import fomc_actual, parse_bls_release_rows, parse_rows
 from system_health import summarize
 from trade_manager import correct_trade, record_trade
 
@@ -112,6 +112,13 @@ class StockUpgrades(unittest.TestCase):
         self.assertEqual(public_period('ALL', '2029-01-08'), 'SINCE2026')
         self.assertEqual(public_period('YTD', '2027-01-04', today=date(2027, 1, 4)), 'YTD')
         self.assertEqual(public_period('1M', '2026-01-20'), 'SINCE2026')
+
+    def test_release_specific_bls_tables_keep_reference_and_release_dates(self):
+        rows = ['Reference Month Release Date Release Time', 'December 2026 Jan. 08, 2027 08:30 AM']
+        self.assertEqual(list(parse_bls_release_rows(rows, ('Jobs', 'Unemployment'))), [
+            ('2027-01-08', 'Jobs', '2026-12-01', ''),
+            ('2027-01-08', 'Unemployment', '2026-12-01', ''),
+        ])
 
     def test_calendar_uses_release_and_reference_dates_separately(self):
         jobs = ['Friday, November 06, 2026 08:30 AM Employment Situation for October 2026']

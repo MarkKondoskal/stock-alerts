@@ -63,7 +63,7 @@
         ? `<a href="${row.source_url}" target="_blank" rel="noopener noreferrer">FRED ↗</a>` : 'FRED';
       return `<tr><td><span class="sentiment-item-label">${label}</span><span class="sentiment-item-sub">${escape(row.description || row.category)}${row.stale ? ' · cached reading' : ''}</span></td>
         <td class="sentiment-item-value">${value}<span class="sentiment-unit"> ${unit}</span></td><td class="sentiment-date">${escape(day(row.period))}</td><td class="sentiment-source">${source}</td></tr>`;
-    }).join('') : `<tr><td colspan="4" class="sentiment-empty">${reports.length ? 'No indicators in this category.' : 'No verified economic data available. Configure FRED_API_KEY on Render and refresh.'}</td></tr>`;
+    }).join('') : `<tr><td colspan="4" class="sentiment-empty">${reports.length ? 'No indicators in this category.' : 'No verified economic readings are available yet.'}</td></tr>`;
   }
   function render(id, data) {
     const el = blocks(id);
@@ -91,6 +91,12 @@
     const timeStr = Number.isNaN(timestamp.getTime()) ? '' : timestamp.toLocaleString('en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'UTC'}) + ' UTC';
     const missing = [!data.vix ? 'VIX' : null, !data.fear_greed ? 'Fear & Greed' : null, !(data.reports || []).length ? 'economic data' : null].filter(Boolean);
     let summary = missing.length ? `Some data unavailable (${missing.join(', ')}).` : 'Market data loaded.';
+    if (data.economic_data_status === 'scheduled') {
+      const fetched = new Date(data.economic_fetched_at).toLocaleString('en-US', {
+        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC'
+      });
+      summary += ` FRED readings fetched ${fetched} UTC.`;
+    }
     if (data.economic_data_status === 'cached' || data.economic_data_status === 'partial') {
       summary += ' Some economic readings are from the last confirmed bot report; YoY inflation and monthly payroll changes require a working FRED feed.';
     }

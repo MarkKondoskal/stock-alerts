@@ -22,6 +22,7 @@ import requests
 USER_AGENT = 'Mozilla/5.0 (compatible; StockAlertsDashboard/1.0; market-data-readonly)'
 HEADERS = {'User-Agent': USER_AGENT, 'Accept': 'application/json,text/csv,*/*'}
 CNN_HEADERS = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36', 'Referer': 'https://www.cnn.com/markets/fear-and-greed', 'Accept': 'application/json'}
+ECONOMIC_SNAPSHOT_PATH = 'alerts/economic_dashboard.json'
 FRED_CSV = 'https://fred.stlouisfed.org/graph/fredgraph.csv'
 FRED_API = 'https://api.stlouisfed.org/fred/series/observations'
 CNN_URL = 'https://production.dataviz.cnn.io/index/fearandgreed/graphdata'
@@ -275,15 +276,15 @@ def _economic_rows(series_map):
     return sorted(result, key=lambda entry: (entry['period'], entry['title']), reverse=True)
 
 
-def get_sentiment_dashboard():
-    """Market data + economic releases. Partial outages cannot blank the dashboard."""
-    jobs = {'vix': (_fetch_vix, 600), 'fear_greed': (_fetch_fear_greed, 900)}
+def get_sentiment_dashboard(prepared=None, *, include_market=True):
+    """Combine live market sentiment with scheduled or directly fetched FRED data."""
+    jobs = {'vix': (_fetch_vix, 600), 'fear_greed': (_fetch_fear_greed, 900)} if include_market else {}
     fred_key = os.environ.get('FRED_API_KEY', '').strip()
-    if fred_key:
+    if not prepared and fred_key:
         # Documented FRED API. Limit concurrency to avoid throttling.
         jobs.update({f'fred:{series}': (lambda series=series: _fred_points(series), 3 * 3600)
                      for series in FRED_SERIES})
-    else:
+    elif not prepared:
         # Avoid sending 11 parallel requests to FRED's public CSV download.
         jobs['fred:bulk'] = (_fred_bulk_csv, 3 * 3600)
     results = {}
@@ -314,10 +315,16 @@ def get_sentiment_dashboard():
     if fear:
         fear['stale'] = fear_stale
 
-    fresh_rows = _economic_rows(series)
-    for item in fresh_rows:
-        key = f'fred:{item["id"]}' if fred_key else 'fred:bulk'
-        item['stale'] = bool(results.get(key, (None, False))[1])
+    if prepared:
+        allowed_fields = {'id', 'title', 'category', 'value', 'unit', 'period', 'previous', 'source',
+                          'source_url', 'description', 'lower'}
+        fresh_rows = [{key: value for key, value in item.items() if key in allowed_fields}
+                      for item in prepared['reports'] if item['id'] in FRED_SERIES]
+    else:
+        fresh_rows = _economic_rows(series)
+        for item in fresh_rows:
+            key = f'fred:{item["id"]}' if fred_key else 'fred:bulk'
+            item['stale'] = bool(results.get(key, (None, False))[1])
     ids = {row['id'] for row in fresh_rows}
     fallback_rows = [row for row in _economic_alert_fallback() if row['id'] not in ids]
     # For inflation, a live YoY series takes priority over a cached index
@@ -328,11 +335,12 @@ def get_sentiment_dashboard():
     elif fallback_rows:
         status = 'cached'
     elif fresh_rows:
-        status = 'live'
+        status = 'scheduled' if prepared else 'live'
     else:
         status = 'unavailable'
     return {'vix': vix, 'fear_greed': fear, 'reports': rows,
             'economic_data_status': status,
+            'economic_fetched_at': prepared['generated_at'] if prepared else None,
             'generated_at': datetime.now(timezone.utc).isoformat(),
             'notes': ['Economic dates are observation/reference periods, not release dates.',
                       'Live CPI/PCE are calculated as 12-month percentage changes; payroll changes use prior month.',

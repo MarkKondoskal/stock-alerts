@@ -12,6 +12,19 @@ sys.path.insert(0, str(WEB))
 import sentiment_data as sd
 
 class TestSentiment(unittest.TestCase):
+    def test_prepared_reports_bypass_direct_fred_requests(self):
+        row = {'id': 'CPIAUCSL', 'title': 'CPI inflation', 'period': '2026-11-01',
+               'value': 2.7, 'unit': '% YoY', 'source': 'FRED', 'internal': 'excluded'}
+        with patch.object(sd, '_fred_bulk_csv') as bulk, patch.object(sd, '_fred_points') as direct, \
+             patch.object(sd, '_economic_alert_fallback', return_value=[]):
+            data = sd.get_sentiment_dashboard({'generated_at': '2026-12-16T10:00:00+00:00',
+                                                'reports': [row]}, include_market=False)
+        bulk.assert_not_called()
+        direct.assert_not_called()
+        self.assertEqual(data['economic_data_status'], 'scheduled')
+        self.assertEqual(data['reports'][0]['value'], 2.7)
+        self.assertNotIn('internal', data['reports'][0])
+
     def setUp(self):
         sd._CACHE.clear()
 

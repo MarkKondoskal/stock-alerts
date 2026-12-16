@@ -11,6 +11,8 @@ from bs4 import BeautifulSoup
 
 ET = ZoneInfo('America/New_York')
 BLS = 'https://www.bls.gov/schedule/{year}/home.htm'
+BLS_CPI = 'https://www.bls.gov/schedule/news_release/cpi.htm'
+BLS_EMPLOYMENT = 'https://www.bls.gov/schedule/news_release/empsit.htm'
 BEA = 'https://www.bea.gov/news/schedule/'
 FED = 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm'
 MONTH = r'(January|February|March|April|May|June|July|August|September|October|November|December)'
@@ -47,6 +49,23 @@ def table_rows(url):
     response = requests.get(url, timeout=4, headers={'User-Agent': 'StockAlerts release calendar'})
     response.raise_for_status()
     return [' '.join(row.stripped_strings) for row in BeautifulSoup(response.text, 'html.parser').select('tr')]
+
+
+def parse_bls_release_rows(rows, names):
+    """Read the fixed columns of a release-specific BLS schedule."""
+    for row in rows:
+        match = re.fullmatch(MONTH + r'\s+(\d{4})\s+([A-Za-z]+)\.?\s+(\d{1,2}),\s+(\d{4})\s+0?8:30\s*AM',
+                             row, re.I)
+        if not match:
+            continue
+        reference_month, reference_year, release_month, release_day, release_year = match.groups()
+        try:
+            release = datetime.strptime(f'{release_month[:3]} {release_day} {release_year}', '%b %d %Y').date()
+            reference = monthly(reference_month, reference_year)
+        except ValueError:
+            continue
+        for name in names:
+            yield release.isoformat(), name, reference, ''
 
 
 def monthly(month, year):
@@ -174,6 +193,24 @@ def calendar(cache_bucket):
         except (requests.RequestException, ValueError):
             unavailable.append(agency.upper())
 
+    if 'BLS' in unavailable:
+        release_pages = (
+            (BLS_CPI, ('CPI inflation (MoM)',)),
+            (BLS_EMPLOYMENT, ('Nonfarm payrolls (MoM)', 'Unemployment rate')),
+        )
+        recovered = []
+        for url, names in release_pages:
+            try:
+                rows = list(parse_bls_release_rows(table_rows(url), names))
+                if any(earliest <= date.fromisoformat(row[0]) <= latest for row in rows):
+                    recovered.append(rows)
+            except (requests.RequestException, ValueError):
+                continue
+        for schedule in recovered:
+            events.update({(name, ref, stage, ''): day for day, name, ref, stage in schedule})
+        if len(recovered) == len(release_pages):
+            unavailable = [agency for agency in unavailable if agency != 'BLS']
+
     def event(item):
         (name, reference, stage, _), raw = item
         day = date.fromisoformat(raw)
@@ -182,7 +219,8 @@ def calendar(cache_bucket):
         fomc = name == 'FOMC target range'
         release = datetime.combine(day, time(14) if fomc else time(8, 30), ET)
         previous, actual = readings(name, reference, release, stage, now)
-        source = FED if fomc else BEA if name.startswith(('PCE', 'Real GDP')) else BLS.format(year=day.year)
+        source = FED if fomc else BEA if name.startswith(('PCE', 'Real GDP')) else (
+            BLS_CPI if name.startswith('CPI') else BLS_EMPLOYMENT)
         return dict(name=name, reference=reference, estimate=stage, release=release.isoformat(),
                     upcoming=now < release, previous=previous, actual=actual, forecast=None,
                     schedule_source=source,

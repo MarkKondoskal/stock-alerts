@@ -72,7 +72,7 @@ FRED_API_KEY=
 
 The web token needs private Contents access for reads/writes and Actions access for the repositories whose runs it reads or workflows it dispatches. Dispatching private portfolio recalculation requires Actions write access to the private repository. Limit access to the required repositories.
 
-`DISCORD_STOCK_WEBHOOK` enables the web dashboard’s real Discord test. `FRED_API_KEY` enables supported server-side economic readings; it must be configured separately on Render even if the GitHub Actions secret already exists.
+`DISCORD_STOCK_WEBHOOK` enables the web dashboard’s real Discord test. GitHub Actions uses its `FRED_API_KEY` secret to publish a fresh economic snapshot for Render. Setting a separate `FRED_API_KEY` on Render enables direct reads when the scheduled snapshot is unavailable.
 
 ```powershell
 python web/app.py
@@ -324,7 +324,7 @@ Offline tests verify implementation behaviour; they do not prove live provider a
 | Save reports a conflict | Reload the latest watchlist/account state and reapply the intended edit. |
 | No Discord alert | Check the target condition, source-data availability, webhook secret, workflow result, and private attempt history. |
 | Price-alert workflow reports a missing or incomplete quote | Check the exchange-local quote date and whether the provider returned valid regular trading hours. Pending targets stay on the watchlist. |
-| Economic readings are cached or unavailable | Configure `FRED_API_KEY` separately for Render and Actions; inspect source/schedule warnings. |
+| Economic readings are cached or unavailable | Check the **Prepare economic dashboard** workflow and its FRED key. Render can also use its own `FRED_API_KEY` for direct reads. |
 | Holdings update but history lags | Run the private **Daily Portfolio Performance** workflow, then prepare dashboards again. |
 | First page load is slow | Check service cold-start behaviour and whether usable prepared data is available. |
 
