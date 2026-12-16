@@ -1276,7 +1276,7 @@ async function updateGainers() {
 
         const window = info.gainers_window;
         const dates = window ? `, ${window.from} to ${window.through}` : "";
-        const missing = info.missing_tickers?.length ? ` Held tickers without comparable closes: ${info.missing_tickers.join(", ")}.` : "";
+        const missing = info.missing_tickers?.length ? ` The price ranking omits ${info.missing_tickers.join(", ")} because one or both comparison closes were unavailable.` : "";
         note.textContent = `Top and bottom performers by share-price return (${period}${dates}).${missing}`;
 
     } catch (error) {

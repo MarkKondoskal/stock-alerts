@@ -21,7 +21,12 @@
       label: context => `${context.parsed.x > 0 ? '+' : ''}${context.parsed.x.toFixed(3)} percentage points`
     }}}, scales: {x: {ticks: {color: '#aaa', callback: value => value+' pp'}, grid: {color: '#ffffff14'}},
       y: {ticks: {color: '#bbb'}, grid: {display: false}}}});
-    note.textContent = `${period} · Up to five contributors and five detractors, in percentage points of portfolio return—not stock-price return. ${info.drivers_note || ''}`;
+    const omitted = new Set(info.missing_tickers || []);
+    const shownWithoutMatchedCloses = shown.filter(row => omitted.has(row.ticker)).map(row => row.ticker);
+    const explanation = shownWithoutMatchedCloses.length
+      ? ` Holdings history supports contribution estimates for ${shownWithoutMatchedCloses.join(', ')}, even though they are omitted from the price ranking.`
+      : '';
+    note.textContent = `${period} · Up to five contributors and five detractors, measured in percentage points of portfolio return. ${info.drivers_note || ''}${explanation}`;
   }
   root.PerformanceDrivers = {render, selected};
 })(typeof window === 'undefined' ? globalThis : window);
