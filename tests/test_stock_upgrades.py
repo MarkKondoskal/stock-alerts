@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'web'))
 from account_public import _select_period, public_period
 from performance_files import read_history
 from app import app
-from economic_calendar import ET, fomc_actual, fred_bls_dates, parse_bls_release_rows, parse_rows, readings
+from economic_calendar import ET, calendar, fomc_actual, fred_bls_dates, parse_bls_release_rows, parse_rows, readings
 from system_health import summarize
 from trade_manager import correct_trade, record_trade
 
@@ -132,6 +132,26 @@ class StockUpgrades(unittest.TestCase):
             self.assertEqual(readings('Nonfarm payrolls (MoM)', '', release, '', release), (None, None))
         fomc.assert_not_called()
         observations.assert_not_called()
+
+    def test_calendar_shows_verified_bls_dates_during_provider_outage(self):
+        class DecemberClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 16, 11, tzinfo=tz)
+
+        calendar.cache_clear()
+        self.addCleanup(calendar.cache_clear)
+        with patch('economic_calendar.datetime', DecemberClock), \
+             patch('economic_calendar.table_rows', side_effect=requests.Timeout), \
+             patch('economic_calendar.fred_bls_dates', return_value=[]), \
+             patch('economic_calendar.readings', return_value=(None, None)):
+            result = calendar(0)
+        self.assertIn('BLS', result['schedule_fallbacks'])
+        self.assertNotIn('BLS', result['schedule_warnings'])
+        upcoming = {event['name']: event for event in result['events'] if event['upcoming']}
+        self.assertEqual(upcoming['CPI inflation (MoM)']['release'][:10], '2027-01-13')
+        self.assertEqual(upcoming['Nonfarm payrolls (MoM)']['release'][:10], '2027-01-08')
+        self.assertEqual(upcoming['Unemployment rate']['reference'], '2026-12-01')
 
     def test_calendar_uses_release_and_reference_dates_separately(self):
         jobs = ['Friday, November 06, 2026 08:30 AM Employment Situation for October 2026']

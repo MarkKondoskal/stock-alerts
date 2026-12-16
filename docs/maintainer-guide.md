@@ -217,7 +217,7 @@ Each row shows **latest price → valuation → target proximity → configured 
 
 ### Market context
 
-The Sentiment view includes VIX, Fear & Greed, economic readings, and an economic calendar. The calendar prefers official BLS release schedules and falls back to FRED’s published CPI and employment dates when the BLS sites are unavailable. FRED-sourced schedule entries leave the reference period blank unless a separate official entry provides it. Data-source availability and cached readings are labelled. Background workflows also support portfolio earnings reports, economic alerts, and a weekday market-open heartbeat through Discord.
+The Sentiment view includes VIX, Fear & Greed, economic readings, and an economic calendar. The calendar prefers official BLS release schedules and falls back to FRED’s published CPI and employment dates when the BLS sites are unavailable. FRED-sourced schedule entries leave the reference period blank unless a separate official entry provides it. When both online schedules are unreachable, the calendar shows the last verified BLS dates for its current window and labels the fallback. Data-source availability and cached readings are labelled. Background workflows also support portfolio earnings reports, economic alerts, and a weekday market-open heartbeat through Discord.
 
 ## Architecture and privacy
 

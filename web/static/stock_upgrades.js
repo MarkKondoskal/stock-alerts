@@ -104,6 +104,8 @@
       node.replaceChildren(element('h2', 'US economic release calendar'));
       if (data.schedule_warnings.length) node.append(element('p',
         'Live schedule unavailable for ' + data.schedule_warnings.join(', ') + '. Showing verified fallback dates where available.'));
+      if (data.schedule_fallbacks?.includes('BLS')) node.append(element('p',
+        'Upcoming CPI and jobs dates come from the last verified BLS schedule. Follow the source links for revisions.'));
       if (!data.readings_configured) node.append(element('p', 'Economic readings require server configuration.'));
       for (const upcoming of [true, false]) {
         const rows = data.events.filter(event => event.upcoming === upcoming);

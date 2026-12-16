@@ -13,6 +13,15 @@ ET = ZoneInfo('America/New_York')
 BLS = 'https://www.bls.gov/schedule/{year}/home.htm'
 BLS_CPI = 'https://www.bls.gov/schedule/news_release/cpi.htm'
 BLS_EMPLOYMENT = 'https://www.bls.gov/schedule/news_release/empsit.htm'
+# Verified from the linked BLS release tables on 16 December 2026.
+# The reference months in both tables run from December 2026 through November 2027.
+BLS_PUBLISHED_REFERENCES = (date(2026, 12, 1), *(date(2027, month, 1) for month in range(1, 12)))
+BLS_PUBLISHED_DATES = {
+    10: ('2027-01-13', '2027-02-11', '2027-03-10', '2027-04-13', '2027-05-12', '2027-06-10',
+         '2027-07-14', '2027-08-11', '2027-09-14', '2027-10-14', '2027-11-10', '2027-12-09'),
+    50: ('2027-01-08', '2027-02-05', '2027-03-05', '2027-04-02', '2027-05-07', '2027-06-04',
+         '2027-07-02', '2027-08-06', '2027-09-03', '2027-10-08', '2027-11-05', '2027-12-03'),
+}
 BEA = 'https://www.bea.gov/news/schedule/'
 FED = 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm'
 MONTH = r'(January|February|March|April|May|June|July|August|September|October|November|December)'
@@ -148,8 +157,7 @@ def has_vintage(series, day, key):
 def fred_bls_dates(release_id, earliest, latest, key):
     response = requests.get('https://api.stlouisfed.org/fred/release/dates', timeout=5, params={
         'release_id': release_id, 'api_key': key, 'file_type': 'json',
-        'include_release_dates_with_no_data': 'true', 'sort_order': 'asc',
-        'realtime_start': earliest.isoformat(), 'realtime_end': latest.isoformat(),
+        'include_release_dates_with_no_data': 'true', 'sort_order': 'desc', 'limit': 60,
     })
     response.raise_for_status()
     days = (date.fromisoformat(row['date']) for row in response.json()['release_dates'])
@@ -205,6 +213,7 @@ def calendar(cache_bucket):
             unavailable.append(agency.upper())
 
     fred_sources = {}
+    schedule_fallbacks = []
     if 'BLS' in unavailable:
         release_pages = (
             (BLS_CPI, 10, ('CPI inflation (MoM)',)),
@@ -221,13 +230,23 @@ def calendar(cache_bucket):
                 covered.add(release_id)
                 continue
             key = os.getenv('FRED_API_KEY', '').strip()
-            if not key:
-                continue
             try:
-                upcoming = fred_bls_dates(release_id, now.date(), latest, key)
+                upcoming = fred_bls_dates(release_id, now.date(), latest, key) if key else []
             except (requests.RequestException, ValueError, KeyError, TypeError):
-                continue
+                upcoming = []
             if not upcoming:
+                published = [(stamp, ref.isoformat())
+                             for stamp, ref in zip(BLS_PUBLISHED_DATES[release_id], BLS_PUBLISHED_REFERENCES)
+                             if now.date() <= date.fromisoformat(stamp) <= latest]
+                for stamp, ref in published:
+                    for name in names:
+                        existing_key = (name, ref, '', '')
+                        if existing_key not in events:
+                            events[existing_key] = stamp
+                            if 'BLS' not in schedule_fallbacks:
+                                schedule_fallbacks.append('BLS')
+                if published:
+                    covered.add(release_id)
                 continue
             covered.add(release_id)
             known = {(name, day) for (name, _, _, _), day in events.items()}
@@ -260,5 +279,5 @@ def calendar(cache_bucket):
     with ThreadPoolExecutor(max_workers=16) as pool:
         rows = [row for row in pool.map(event, events.items()) if row]
     return {'events': sorted(rows, key=lambda row: (row['release'], row['name'])),
-            'schedule_warnings': sorted(set(unavailable)),
+            'schedule_warnings': sorted(set(unavailable)), 'schedule_fallbacks': schedule_fallbacks,
             'readings_configured': bool(os.getenv('FRED_API_KEY'))}
