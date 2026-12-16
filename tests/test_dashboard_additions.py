@@ -179,6 +179,18 @@ class DashboardAdditions(unittest.TestCase):
                 ticker.return_value.get_info.return_value = {'currentPrice': 190, 'currency': 'USD'}
                 bundle = prepare_dashboard.build(checkout)
             self.assertEqual(load.call_count, 1)
-            self.assertEqual(len(bundle['analytics']), 108)
+            self.assertEqual(len(bundle['analytics']), 12 * len(prepare_dashboard.account_public.PERIODS))
+            fixed_keys = {
+                f'{account}:{currency}:{etfs}:SINCE2026'
+                for account in ('us', 'dk', 'combined')
+                for currency in ('USD', 'DKK')
+                for etfs in (0, 1)
+            }
+            self.assertTrue(fixed_keys.issubset(bundle['analytics']))
+            for key in fixed_keys:
+                with self.subTest(key=key):
+                    points = bundle['analytics'][key]['performance']
+                    self.assertEqual(points[0], {'date': '2025-12-31', 'value': 0})
+                    self.assertEqual(points[-1], {'date': '2026-11-06', 'value': 10})
             self.assertEqual(len(bundle['private']), 12)
             self.assertLess(len(json.dumps(pack(bundle))), 900000)
