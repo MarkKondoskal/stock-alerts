@@ -145,6 +145,17 @@ def has_vintage(series, day, key):
     return day.isoformat() in response.json()['vintage_dates']
 
 
+def fred_bls_dates(release_id, earliest, latest, key):
+    response = requests.get('https://api.stlouisfed.org/fred/release/dates', timeout=5, params={
+        'release_id': release_id, 'api_key': key, 'file_type': 'json',
+        'include_release_dates_with_no_data': 'true', 'sort_order': 'asc',
+        'realtime_start': earliest.isoformat(), 'realtime_end': latest.isoformat(),
+    })
+    response.raise_for_status()
+    days = (date.fromisoformat(row['date']) for row in response.json()['release_dates'])
+    return sorted({day for day in days if earliest <= day <= latest})
+
+
 def readings(name, reference, release, stage, now):
     key = os.getenv('FRED_API_KEY')
     series, units, label = SERIES[name]
@@ -152,7 +163,7 @@ def readings(name, reference, release, stage, now):
     yesterday = day - timedelta(days=1)
     vintage = min(yesterday, now.date())
     try:
-        if not reference:
+        if name == 'FOMC target range':
             actual = fomc_actual(day) if now >= release else None
             if not key:
                 return None, actual
@@ -160,7 +171,7 @@ def readings(name, reference, release, stage, now):
                       for series_id in (series, 'DFEDTARU')]
             previous = f'{values[0]:g}–{values[1]:g}%' if None not in values else None
             return previous, actual
-        if not key:
+        if not key or not reference:
             return None, None
         ref = date.fromisoformat(reference)
         prev = ref if stage in ('Second', 'Third') else (
@@ -193,22 +204,41 @@ def calendar(cache_bucket):
         except (requests.RequestException, ValueError):
             unavailable.append(agency.upper())
 
+    fred_sources = {}
     if 'BLS' in unavailable:
         release_pages = (
-            (BLS_CPI, ('CPI inflation (MoM)',)),
-            (BLS_EMPLOYMENT, ('Nonfarm payrolls (MoM)', 'Unemployment rate')),
+            (BLS_CPI, 10, ('CPI inflation (MoM)',)),
+            (BLS_EMPLOYMENT, 50, ('Nonfarm payrolls (MoM)', 'Unemployment rate')),
         )
-        recovered = []
-        for url, names in release_pages:
+        covered = set()
+        for url, release_id, names in release_pages:
             try:
                 rows = list(parse_bls_release_rows(table_rows(url), names))
-                if any(earliest <= date.fromisoformat(row[0]) <= latest for row in rows):
-                    recovered.append(rows)
             except (requests.RequestException, ValueError):
+                rows = []
+            events.update({(name, ref, stage, ''): day for day, name, ref, stage in rows})
+            if any(now.date() <= date.fromisoformat(row[0]) <= latest for row in rows):
+                covered.add(release_id)
                 continue
-        for schedule in recovered:
-            events.update({(name, ref, stage, ''): day for day, name, ref, stage in schedule})
-        if len(recovered) == len(release_pages):
+            key = os.getenv('FRED_API_KEY', '').strip()
+            if not key:
+                continue
+            try:
+                upcoming = fred_bls_dates(release_id, now.date(), latest, key)
+            except (requests.RequestException, ValueError, KeyError, TypeError):
+                continue
+            if not upcoming:
+                continue
+            covered.add(release_id)
+            known = {(name, day) for (name, _, _, _), day in events.items()}
+            for day in upcoming:
+                stamp = day.isoformat()
+                for name in names:
+                    if (name, stamp) not in known:
+                        # FRED's schedule confirms the date but does not give a reference period.
+                        events[(name, '', '', stamp)] = stamp
+                        fred_sources[(name, stamp)] = f'https://fred.stlouisfed.org/release?rid={release_id}'
+        if len(covered) == len(release_pages):
             unavailable = [agency for agency in unavailable if agency != 'BLS']
 
     def event(item):
@@ -223,7 +253,7 @@ def calendar(cache_bucket):
             BLS_CPI if name.startswith('CPI') else BLS_EMPLOYMENT)
         return dict(name=name, reference=reference, estimate=stage, release=release.isoformat(),
                     upcoming=now < release, previous=previous, actual=actual, forecast=None,
-                    schedule_source=source,
+                    schedule_source=fred_sources.get((name, raw), source),
                     reading_source=statement_url(day) if fomc and now >= release
                     else 'https://alfred.stlouisfed.org/series?seid=' + SERIES[name][0])
 
