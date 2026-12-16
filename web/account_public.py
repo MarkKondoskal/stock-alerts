@@ -62,10 +62,12 @@ def _calendar_baseline(period, today):
     return None
 
 
-def _market_history(tickers, period):
+def _market_history(tickers, period, portfolio_start=None):
     today = date.today()
     start = _calendar_baseline(period, today) or (today - timedelta(days=PERIODS.get(period) or 3650))
-    return _load_history(tickers, start - timedelta(days=8), None)
+    if portfolio_start:
+        start = min(start, date.fromisoformat(portfolio_start))
+    return _load_history(tickers, start - timedelta(days=12), None)
 
 
 class QuotePrices(dict):
@@ -192,27 +194,61 @@ def _select_period(rows, period, today=None):
     return [{'date':day,'portfolio':round(((1+p/100)/(1+basep/100)-1)*100,3),
              'spy':round(((1+s/100)/(1+bases/100)-1)*100,3)} for day,p,s in selected]
 
-def _gainers(positions,period):
-    tickers=set(p['ticker'] for p in positions)
-    history=_market_history(tickers,period)
-    results=[]
-    end = max(history.get('SPY', {}) or {day for values in history.values() for day in values}, default=None)
-    start = _calendar_baseline(period, date.today())
-    if start is None:
-        start = date.fromisoformat(end) - timedelta(days=PERIODS[period]) if end and PERIODS[period] else date.min
+def _gainers(positions, period, *, history=None, window=None):
+    tickers = {p['ticker'] for p in positions}
+    if history is None:
+        history = _market_history(tickers, period)
+    if window:
+        start, end = date.fromisoformat(window[0]), window[1]
+    else:
+        end = max(history.get('SPY', {}) or {day for values in history.values() for day in values}, default=None)
+        if end is None:
+            return []
+        start = _period_baseline(period, date.fromisoformat(end), date.today())
+    results = []
     for ticker in tickers:
-        observations = sorted(history.get(ticker, {}).items())
-        if not observations or observations[-1][0] != end:
+        quotes = history.get(ticker, {})
+        end_price = quotes.get(end)
+        if end_price is None or end_price <= 0:
             continue
-        candidates = [item for item in observations if date.fromisoformat(item[0]) <= start]
-        first = observations[0] if period == 'ALL' else candidates[-1] if candidates else None
-        if first is None or first[0] == end or first[1] <= 0:
+        if not window and period == 'ALL':
+            first = min(quotes)
+        else:
+            first = max((day for day in quotes if date.fromisoformat(day) <= start), default=None)
+            if first is None or (start - date.fromisoformat(first)).days > 5:
+                continue
+        if first == end or quotes[first] <= 0:
             continue
-        if period != 'ALL' and (start-date.fromisoformat(first[0])).days > 5:
-            continue
-        results.append({'ticker': ticker, 'return_pct': round((observations[-1][1]/first[1]-1)*100, 2),
-                        'from': first[0], 'through': end})
-    return sorted(results,key=lambda x:-x['return_pct'])
+        results.append({'ticker': ticker, 'return_pct': round((end_price / quotes[first] - 1) * 100, 2),
+                        'from': first, 'through': end})
+    return sorted(results, key=lambda row: -row['return_pct'])
+
+
+def _holdings_comparison(positions, period, rows, performance):
+    """Match the stock ranking and attribution to a recent, well-covered close."""
+    tickers = tuple(sorted({p['ticker'] for p in positions}))
+    start = performance[0]['date'] if performance else None
+    history = _cached(('ranking-market-history', tickers, period, start),
+                      lambda: _market_history(tickers, period, start), 600)
+    if not performance:
+        return _gainers(positions, period, history=history), [], None
+
+    earliest = date.fromisoformat(performance[-1]['date']) - timedelta(days=5)
+    candidates = [day for day, _, _ in rows if date.fromisoformat(day) >= earliest]
+    coverage, end = max(
+        ((sum(day in history.get(ticker, {}) for ticker in tickers), day) for day in candidates),
+        default=(0, None))
+    if not coverage:
+        return [], performance, None
+
+    points = _select_period([row for row in rows if row[0] <= end], period)
+    if not points:
+        return [], performance, None
+    window = (points[0]['date'], points[-1]['date'])
+    gainers = _gainers(positions, period, history=history, window=window)
+    if not gainers:
+        return [], performance, None
+    return gainers, points, {'from': window[0], 'through': window[1]}
 
 def _fx_levels(nordnet_text):
     """Relative USD/DKK from the validated Nordnet USD and DKK SPY series.
@@ -297,14 +333,13 @@ def analytics(us,dk,account,period,read_csv,currency='USD',include_etfs=False, *
     performance = _select_period(rows, effective_period)
     if effective_period == 'SINCE2026' and not performance:
         note += ' This window requires a matched portfolio and SPY closing value on 31 December 2025 and a later observation.'
-    gainers=_cached(('gainers',account,effective_period,include_etfs,tuple(sorted(p['ticker'] for p in positions))),
-                    lambda:_gainers(positions,effective_period),600)
+    gainers, driver_points, gainers_window = _holdings_comparison(positions, effective_period, rows, performance)
     from performance_drivers import drivers
-    contribution = drivers([{'date': p['date'], 'value': p['portfolio']} for p in performance], account, currency, include_etfs, read_csv)
+    contribution = drivers([{'date': p['date'], 'value': p['portfolio']} for p in driver_points], account, currency, include_etfs, read_csv)
     return {**contribution, 'period':period,'account':account,'currency':currency,'include_etfs':include_etfs,
             'performance':[{'date':p['date'],'value':p['portfolio']} for p in performance],
             'spy':[{'date':p['date'],'value':p['spy']} for p in performance],
-            'gainers':gainers,'performance_note':note,
+            'gainers':gainers,'gainers_window':gainers_window,'performance_note':note,
             'available_from':performance[0]['date'] if performance else None,
             'performance_through':performance[-1]['date'] if performance else None,
             'missing_tickers':sorted(set(p['ticker'] for p in positions)-set(g['ticker'] for g in gainers)),
