@@ -68,25 +68,32 @@ class Followup(unittest.TestCase):
             'date,portfolio_pct,spy_dkk_pct,spy_usd_pct\n'
             '2026-11-13,0,0,0\n2026-12-14,10,5,5\n2026-12-15,12,6,6\n'
         )
-        account = {'positions': [{'ticker': name, 'quantity': 1} for name in ('COMPLETE', 'LAGGED', 'MISSING')]}
+        account = {'positions': [{'ticker': name, 'quantity': 1} for name in ('COMPLETE', 'LAGGED', 'PRIOR', 'RECOVERED', 'MISSING')]}
         history = {
             'SPY': {'2026-11-13': 100, '2026-12-14': 105, '2026-12-15': 106},
             'COMPLETE': {'2026-11-13': 100, '2026-12-14': 120, '2026-12-15': 125},
             'LAGGED': {'2026-11-13': 100, '2026-12-14': 110},
-            'MISSING': {'2026-11-13': 100, '2026-12-11': 110},
+            'PRIOR': {'2026-11-13': 100, '2026-12-11': 105},
+            'MISSING': {'2026-11-13': 100, '2026-12-10': 110},
         }
         with (
             patch.object(account_public, '_market_history', return_value=history),
             patch('performance_drivers.drivers', return_value={}) as drivers,
+            patch.object(account_public, 'load_symbol_closes', side_effect=lambda ticker, *_: {
+                'RECOVERED': {'2026-11-13': 100, '2026-12-14': 115},
+            }.get(ticker, {})) as retry,
         ):
             result = account_public.analytics({}, account, 'dk', '1M', lambda path: csv, currency='DKK')
         self.assertEqual(result['performance_through'], '2026-12-15')
         self.assertEqual(result['gainers_window'], {'from': '2026-11-13', 'through': '2026-12-14'})
         self.assertEqual(result['gainers'], [
             {'ticker': 'COMPLETE', 'return_pct': 20, 'from': '2026-11-13', 'through': '2026-12-14'},
+            {'ticker': 'RECOVERED', 'return_pct': 15, 'from': '2026-11-13', 'through': '2026-12-14'},
             {'ticker': 'LAGGED', 'return_pct': 10, 'from': '2026-11-13', 'through': '2026-12-14'},
+            {'ticker': 'PRIOR', 'return_pct': 5, 'from': '2026-11-13', 'through': '2026-12-11'},
         ])
         self.assertEqual(result['missing_tickers'], ['MISSING'])
+        self.assertCountEqual([call.args[0] for call in retry.call_args_list], ['MISSING', 'RECOVERED'])
         self.assertEqual(drivers.call_args.args[0], [
             {'date': '2026-11-13', 'value': 0}, {'date': '2026-12-14', 'value': 10},
         ])

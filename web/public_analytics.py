@@ -34,6 +34,26 @@ def _number(value):
         return 0.0
 
 
+def load_symbol_closes(ticker, start, through):
+    """Retry daily closes for one symbol when the batch has gaps."""
+    import yfinance as yf
+
+    try:
+        history = yf.Ticker(ticker).history(
+            start=start.isoformat(), end=(through + timedelta(days=1)).isoformat(),
+            interval='1d', auto_adjust=False, timeout=5,
+        )
+        closes = {}
+        for stamp, value in history['Close'].items():
+            price = _number(value)
+            if price > 0:
+                closes[stamp.date().isoformat()] = price
+        return closes
+    except Exception:
+        # Keep the existing batch data if the provider cannot recover this symbol.
+        return {}
+
+
 def _load_history(tickers, start, intraday):
     import yfinance as yf
     import pandas as pd
