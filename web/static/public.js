@@ -1276,8 +1276,10 @@ async function updateGainers() {
 
         const window = info.gainers_window;
         const dates = window ? `, ${window.from} to ${window.through}` : "";
+        const usesPriorCloses = window && sorted.some(row => row.from !== window.from || row.through !== window.through);
+        const quoteDates = usesPriorCloses ? " Some stocks use recent prior closes. Hover over a bar for its quote dates." : "";
         const missing = info.missing_tickers?.length ? ` The price ranking omits ${info.missing_tickers.join(", ")} because one or both comparison closes were unavailable.` : "";
-        note.textContent = `Top and bottom performers by share-price return (${period}${dates}).${missing}`;
+        note.textContent = `Top and bottom performers by share-price return (${period}${dates}).${quoteDates}${missing}`;
 
     } catch (error) {
 

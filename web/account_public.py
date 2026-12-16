@@ -9,9 +9,10 @@ import math
 import requests
 import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from threading import Lock
-from public_analytics import SECTORS, _load_history
+from public_analytics import SECTORS, _load_history, load_symbol_closes
 
 ETF_TICKERS = frozenset({'VOO', 'IWM'})
 
@@ -194,6 +195,12 @@ def _select_period(rows, period, today=None):
     return [{'date':day,'portfolio':round(((1+p/100)/(1+basep/100)-1)*100,3),
              'spy':round(((1+s/100)/(1+bases/100)-1)*100,3)} for day,p,s in selected]
 
+def _recent_close(quotes, target, max_age_days):
+    latest = target.isoformat()
+    earliest = (target - timedelta(days=max_age_days)).isoformat()
+    return max((day for day in quotes if earliest <= day <= latest), default=None)
+
+
 def _gainers(positions, period, *, history=None, window=None):
     tickers = {p['ticker'] for p in positions}
     if history is None:
@@ -206,22 +213,34 @@ def _gainers(positions, period, *, history=None, window=None):
             return []
         start = _period_baseline(period, date.fromisoformat(end), date.today())
     results = []
+    through = date.fromisoformat(end)
     for ticker in tickers:
         quotes = history.get(ticker, {})
-        end_price = quotes.get(end)
-        if end_price is None or end_price <= 0:
+        last = _recent_close(quotes, through, 3 if window else 0)
+        if last is None or quotes[last] <= 0:
             continue
         if not window and period == 'ALL':
             first = min(quotes)
         else:
-            first = max((day for day in quotes if date.fromisoformat(day) <= start), default=None)
-            if first is None or (start - date.fromisoformat(first)).days > 5:
-                continue
-        if first == end or quotes[first] <= 0:
+            first = _recent_close(quotes, start, 5)
+        if first is None or first >= last or quotes[first] <= 0:
             continue
-        results.append({'ticker': ticker, 'return_pct': round((end_price / quotes[first] - 1) * 100, 2),
-                        'from': first, 'through': end})
-    return sorted(results, key=lambda row: -row['return_pct'])
+        results.append({'ticker': ticker, 'return_pct': round((quotes[last] / quotes[first] - 1) * 100, 2),
+                        'from': first, 'through': last})
+    return sorted(results, key=lambda row: (-row['return_pct'], row['ticker']))
+
+
+def _recover_ranking_closes(tickers, history, window):
+    start = date.fromisoformat(window[0]) - timedelta(days=5)
+    through = date.fromisoformat(window[1])
+
+    def retry(ticker):
+        recovered = _cached(('ranking-symbol-closes', ticker, start, through),
+                            lambda: load_symbol_closes(ticker, start, through), 300)
+        return ticker, {**history.get(ticker, {}), **recovered}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return dict(pool.map(retry, sorted(tickers)))
 
 
 def _holdings_comparison(positions, period, rows, performance):
@@ -235,17 +254,17 @@ def _holdings_comparison(positions, period, rows, performance):
 
     earliest = date.fromisoformat(performance[-1]['date']) - timedelta(days=5)
     candidates = [day for day, _, _ in rows if date.fromisoformat(day) >= earliest]
-    coverage, end = max(
-        ((sum(day in history.get(ticker, {}) for ticker in tickers), day) for day in candidates),
-        default=(0, None))
-    if not coverage:
-        return [], performance, None
+    end = max(candidates, key=lambda day: (sum(day in history.get(ticker, {}) for ticker in tickers), day))
 
     points = _select_period([row for row in rows if row[0] <= end], period)
     if not points:
         return [], performance, None
     window = (points[0]['date'], points[-1]['date'])
     gainers = _gainers(positions, period, history=history, window=window)
+    missing = set(tickers) - {row['ticker'] for row in gainers}
+    if missing:
+        recovered = _recover_ranking_closes(missing, history, window)
+        gainers = _gainers(positions, period, history={**history, **recovered}, window=window)
     if not gainers:
         return [], performance, None
     return gainers, points, {'from': window[0], 'through': window[1]}
