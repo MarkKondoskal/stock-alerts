@@ -873,9 +873,9 @@ activateTab("holdings");
 
 ------------------------- */
 
-const PERFORMANCE_PERIODS = ["1D", "1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "SINCE2026", "ALL"];
+const PERFORMANCE_PERIODS = ["1D", "1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "SINCE2026"];
 
-const PERIOD_LABELS = { SINCE2026: "Since Jan 2026", ALL: "Max" };
+const PERIOD_LABELS = { SINCE2026: "Since Jan 2026" };
 
 const GAINER_PERIODS = ["1D", "1W", "1M", "3M", "6M", "YTD", "1Y"];
 
