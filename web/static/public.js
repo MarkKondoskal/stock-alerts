@@ -1245,7 +1245,11 @@ async function updateGainers() {
         PerformanceDrivers.render(info,{chartId:'driversChart',noteId:'driversNote',draw:createChart,clear:clearDriver,period});
         const sorted = [...info.gainers].sort((a, b) => b.return_pct - a.return_pct);
 
-        if (!sorted.length) { note.textContent = "No price history available for the selected period."; return; }
+        if (!sorted.length) {
+            clearDriver('gainersChart');
+            note.textContent = "No comparable stock closes are available for this period. Portfolio contributions are shown below when available.";
+            return;
+        }
 
         const shown = [...sorted.slice(0, 5), ...sorted.slice(-5).filter(x => !sorted.slice(0, 5).some(y => y.ticker === x.ticker))];
 
@@ -1261,13 +1265,19 @@ async function updateGainers() {
 
         }, { indexAxis: "y", plugins: { legend: { display: false },
 
-              tooltip: { callbacks: { label: c => `${c.parsed.x.toFixed(2)}%` } } },
+              tooltip: { callbacks: { label: c => {
+                  const row = shown[c.dataIndex];
+                  return `${c.parsed.x.toFixed(2)}% · ${row.from} to ${row.through}`;
+              } } } },
 
               scales: { x: { ticks: { color: "#888", callback: v => `${v}%` }, grid: { color: "#282828" } },
 
                         y: { ticks: { color: "#bbb" }, grid: { display: false } } } });
 
-        note.textContent = `Top and bottom performers by share-price return (${period}). ${info.missing_tickers?.length ? "Missing prices: " + info.missing_tickers.join(", ") + "." : ""}`;
+        const window = info.gainers_window;
+        const dates = window ? `, ${window.from} to ${window.through}` : "";
+        const missing = info.missing_tickers?.length ? ` Held tickers without comparable closes: ${info.missing_tickers.join(", ")}.` : "";
+        note.textContent = `Top and bottom performers by share-price return (${period}${dates}).${missing}`;
 
     } catch (error) {
 

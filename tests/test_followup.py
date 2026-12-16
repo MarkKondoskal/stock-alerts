@@ -63,6 +63,34 @@ class Followup(unittest.TestCase):
         self.assertEqual([r['ticker'] for r in rows], ['X'])
         self.assertEqual(rows[0]['through'], '2026-11-06')
 
+    def test_rankings_and_drivers_use_the_same_recent_close(self):
+        csv = (
+            'date,portfolio_pct,spy_dkk_pct,spy_usd_pct\n'
+            '2026-11-13,0,0,0\n2026-12-14,10,5,5\n2026-12-15,12,6,6\n'
+        )
+        account = {'positions': [{'ticker': name, 'quantity': 1} for name in ('COMPLETE', 'LAGGED', 'MISSING')]}
+        history = {
+            'SPY': {'2026-11-13': 100, '2026-12-14': 105, '2026-12-15': 106},
+            'COMPLETE': {'2026-11-13': 100, '2026-12-14': 120, '2026-12-15': 125},
+            'LAGGED': {'2026-11-13': 100, '2026-12-14': 110},
+            'MISSING': {'2026-11-13': 100, '2026-12-11': 110},
+        }
+        with (
+            patch.object(account_public, '_market_history', return_value=history),
+            patch('performance_drivers.drivers', return_value={}) as drivers,
+        ):
+            result = account_public.analytics({}, account, 'dk', '1M', lambda path: csv, currency='DKK')
+        self.assertEqual(result['performance_through'], '2026-12-15')
+        self.assertEqual(result['gainers_window'], {'from': '2026-11-13', 'through': '2026-12-14'})
+        self.assertEqual(result['gainers'], [
+            {'ticker': 'COMPLETE', 'return_pct': 20, 'from': '2026-11-13', 'through': '2026-12-14'},
+            {'ticker': 'LAGGED', 'return_pct': 10, 'from': '2026-11-13', 'through': '2026-12-14'},
+        ])
+        self.assertEqual(result['missing_tickers'], ['MISSING'])
+        self.assertEqual(drivers.call_args.args[0], [
+            {'date': '2026-11-13', 'value': 0}, {'date': '2026-12-14', 'value': 10},
+        ])
+
     def test_cache_is_bounded_in_time_and_invalidated(self):
         public_cache.clear()
         with patch.object(public_cache, 'monotonic', return_value=0), patch('builtins.input', return_value={'value': 1}) as build:

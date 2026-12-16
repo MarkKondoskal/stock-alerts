@@ -622,7 +622,7 @@ def _prepared_result(section, key, us, dk, bundle=None):
         bundle = _prepared_bundle()
     result = select(bundle, section, key, us, dk)
     if result is not None:
-        if section == 'analytics' and not result.get('drivers'):
+        if section == 'analytics' and 'gainers_window' not in result and not result.get('drivers'):
             from performance_drivers import drivers
             parts = key.split(':')
             result = {**result, **drivers(result.get('performance', []), parts[0], parts[1], parts[2] == '1', _private_csv)}
@@ -649,7 +649,7 @@ def _prepared_result(section, key, us, dk, bundle=None):
                     'market_data_through', 'stale_tickers', 'as_of', 'positions_as_of',
                     'account', 'currency', 'include_etfs'} if section == 'public' else
                    {'period', 'account', 'currency', 'include_etfs', 'performance', 'spy',
-                    'gainers', 'performance_note', 'available_from', 'performance_through',
+                    'gainers', 'gainers_window', 'performance_note', 'available_from', 'performance_through',
                     'missing_tickers', 'spy_selected_period', 'drivers', 'drivers_note', 'drivers_total_pp'} if section == 'analytics' else None)
         if allowed:
             result = {k: v for k, v in result.items() if k in allowed}
@@ -780,8 +780,10 @@ def public_analytics_get():
         if fixed_through:
             effective_period = public_period(period, fixed_through)
             result = _prepared_result('analytics', f'{key}:{effective_period}', us, dk, bundle=bundle)
-        if result is None or any(point['date'] < baseline
-                                 for series in ('performance', 'spy') for point in result.get(series, [])):
+        if (result is None
+                or any(point['date'] < baseline
+                       for series in ('performance', 'spy') for point in result.get(series, []))
+                or (result.get('gainers_window') or {}).get('from', baseline) < baseline):
             result = analytics(us, dk, account, period, _private_csv, currency=currency,
                                include_etfs=include_etfs, public_only=True)
         result = {**result, 'period': period}
