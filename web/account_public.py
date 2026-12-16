@@ -15,7 +15,8 @@ from public_analytics import SECTORS, _load_history
 
 ETF_TICKERS = frozenset({'VOO', 'IWM'})
 
-PERIODS = {'1D':1,'1W':7,'1M':30,'3M':90,'6M':183,'YTD':None,'1Y':365,'3Y':1096,'ALL':None}
+PERIODS = {'1D':1,'1W':7,'1M':30,'3M':90,'6M':183,'YTD':None,'SINCE2026':None,'1Y':365,'3Y':1096,'ALL':None}
+FIXED_PERFORMANCE_BASELINE = date(2025, 12, 31)
 SECTORS.update({'VOO':'ETF / Broad Market','IWM':'ETF / Small Cap','MBGL':'Industrials',
                 'NBIS':'Technology','NOVO-B.CO':'Health Care','GOOGL':'Communication Services'})
 _CACHE={}
@@ -53,10 +54,17 @@ def _positions(us,dk,account,include_etfs=True):
                               'sector':SECTORS.get(ticker,'Other / unclassified')})
     return positions
 
+def _calendar_baseline(period, today):
+    if period == 'YTD':
+        return date(today.year - 1, 12, 31)
+    if period == 'SINCE2026':
+        return FIXED_PERFORMANCE_BASELINE
+    return None
+
+
 def _market_history(tickers, period):
     today = date.today()
-    start = (date(today.year - 1, 12, 31) if period == 'YTD' else
-             today - timedelta(days=PERIODS.get(period) or 3650))
+    start = _calendar_baseline(period, today) or (today - timedelta(days=PERIODS.get(period) or 3650))
     return _load_history(tickers, start - timedelta(days=8), None)
 
 
@@ -151,14 +159,32 @@ def _series(csv_text, portfolio_col, spy_col):
         if day and p is not None and s is not None:result.append((day,p,s))
     return sorted(result)
 
+def _period_baseline(period, last, today):
+    start = _calendar_baseline(period, today)
+    if start is not None:
+        return start
+    days = PERIODS[period]
+    return last - timedelta(days=days) if days is not None else date.min
+
+
+def public_period(period, latest, today=None):
+    """Reuse the fixed window whenever a public selection reaches its opening date."""
+    if period == 'ALL':
+        return 'SINCE2026'
+    if latest and _period_baseline(period, date.fromisoformat(latest), today or date.today()) <= FIXED_PERFORMANCE_BASELINE:
+        return 'SINCE2026'
+    return period
+
+
 def _select_period(rows, period, today=None):
     if not rows:return []
-    last=date.fromisoformat(rows[-1][0]); start=(date((today or date.today()).year - 1, 12, 31) if period=='YTD' else
-        last-timedelta(days=PERIODS[period]) if PERIODS[period] is not None else date.min)
+    start = _period_baseline(period, date.fromisoformat(rows[-1][0]), today or date.today())
     # A valid chart must have an observation at or before the start boundary.
     initial=[i for i,row in enumerate(rows) if date.fromisoformat(row[0])<=start]
     if period!='ALL' and not initial: return []
     begin=initial[-1] if initial else 0
+    if period == 'SINCE2026' and rows[begin][0] != FIXED_PERFORMANCE_BASELINE.isoformat():
+        return []
     selected=rows[begin:]
     if len(selected)<2:return []
     basep,bases=selected[0][1],selected[0][2]
@@ -171,8 +197,9 @@ def _gainers(positions,period):
     history=_market_history(tickers,period)
     results=[]
     end = max(history.get('SPY', {}) or {day for values in history.values() for day in values}, default=None)
-    start = (date(date.today().year - 1, 12, 31) if period == 'YTD' else
-             date.fromisoformat(end)-timedelta(days=PERIODS[period]) if end and PERIODS[period] else date.min)
+    start = _calendar_baseline(period, date.today())
+    if start is None:
+        start = date.fromisoformat(end) - timedelta(days=PERIODS[period]) if end and PERIODS[period] else date.min
     for ticker in tickers:
         observations = sorted(history.get(ticker, {}).items())
         if not observations or observations[-1][0] != end:
@@ -216,7 +243,7 @@ def _convert_series(rows, from_currency, to_currency, fx):
     return out
 
 
-def analytics(us,dk,account,period,read_csv,currency='USD',include_etfs=False):
+def analytics(us,dk,account,period,read_csv,currency='USD',include_etfs=False, *, public_only=False):
     if period not in PERIODS or currency not in ('USD','DKK'):
         raise ValueError('Invalid analytics period or currency')
     positions=_positions(us,dk,account,include_etfs)
@@ -261,9 +288,17 @@ def analytics(us,dk,account,period,read_csv,currency='USD',include_etfs=False):
         rows=_convert_series(raw,'DKK',currency,fx)
         note=f'Provisional Nordnet invested-securities return in {currency}, SPY in {currency}. Excludes idle cash and dividends.'
     note += ' ETFs included.' if include_etfs else ' ETFs excluded.'
-    performance=_select_period(sorted(rows),period)
-    gainers=_cached(('gainers',account,period,include_etfs,tuple(sorted(p['ticker'] for p in positions))),
-                    lambda:_gainers(positions,period),600)
+    rows.sort()
+    effective_period = period
+    if public_only:
+        baseline = FIXED_PERFORMANCE_BASELINE.isoformat()
+        rows = [row for row in rows if row[0] >= baseline]
+        effective_period = public_period(period, rows[-1][0] if rows else None)
+    performance = _select_period(rows, effective_period)
+    if effective_period == 'SINCE2026' and not performance:
+        note += ' This window requires a matched portfolio and SPY closing value on 31 December 2025 and a later observation.'
+    gainers=_cached(('gainers',account,effective_period,include_etfs,tuple(sorted(p['ticker'] for p in positions))),
+                    lambda:_gainers(positions,effective_period),600)
     from performance_drivers import drivers
     contribution = drivers([{'date': p['date'], 'value': p['portfolio']} for p in performance], account, currency, include_etfs, read_csv)
     return {**contribution, 'period':period,'account':account,'currency':currency,'include_etfs':include_etfs,

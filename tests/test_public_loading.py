@@ -85,7 +85,8 @@ class PublicLoading(unittest.TestCase):
     def test_public_analytics_reads_bundle_and_accounts_together(self):
         us, dk = {'positions': [], 'account': 'us'}, {'positions': [], 'account': 'dk'}
         snapshot = {'holdings': []}
-        ytd = {'period': 'YTD', 'drivers': [{'ticker': 'TEST'}]}
+        ytd = {'period': 'YTD', 'drivers': [{'ticker': 'TEST'}], 'performance_through': '2026-12-15'}
+        fixed = {**ytd, 'period': 'SINCE2026'}
         documents = {
             'portfolio/merrill_portfolio.json': us,
             'portfolio/nordnet_portfolio.json': dk,
@@ -94,13 +95,15 @@ class PublicLoading(unittest.TestCase):
                 'generated_at': datetime.now(timezone.utc).isoformat(),
                 'accounts': [digest(us), digest(dk)],
                 'public': {'combined:USD:0': snapshot},
-                'analytics': {'combined:USD:0:YTD': ytd},
+                'analytics': {'combined:USD:0:YTD': ytd, 'combined:USD:0:SINCE2026': fixed},
             },
         }
         client = app.app.test_client()
         for path, expected in (
             ('/api/public/analytics/snapshot', snapshot),
             ('/api/public/analytics?period=YTD', ytd),
+            ('/api/public/analytics?period=ALL', {**fixed, 'period': 'ALL'}),
+            ('/api/public/analytics?period=3Y', {**fixed, 'period': '3Y'}),
         ):
             with self.subTest(path=path):
                 cache.clear()
@@ -118,5 +121,32 @@ class PublicLoading(unittest.TestCase):
                         self.assertEqual(response.json, expected)
                         self.assertEqual(response.headers['Cache-Control'], 'public, max-age=60')
                     self.assertEqual(mock_read.call_count, 3)
+
+    def test_public_max_and_private_all_use_different_history(self):
+        us, dk = {'positions': []}, {'positions': []}
+        old = {'date': '2025-02-21', 'value': 0}
+        opening = {'date': '2025-12-31', 'value': 0}
+        latest = {'date': '2026-12-15', 'value': 10}
+        fixed = {'performance': [opening, latest], 'spy': [opening, latest],
+                 'performance_through': latest['date'], 'drivers': [{'ticker': 'TEST'}]}
+        full = {**fixed, 'performance': [old, latest], 'spy': [old, latest]}
+        bundle = {
+            'schema': 1,
+            'generated_at': datetime.now(timezone.utc).isoformat(),
+            'accounts': [digest(us), digest(dk)],
+            'analytics': {'dk:DKK:0:ALL': full, 'dk:DKK:0:SINCE2026': fixed},
+        }
+        client = app.app.test_client()
+        with patch.object(app, '_public_analytics_inputs', return_value=(us, dk, bundle)), \
+             patch.object(app, '_account_documents', return_value=(us, dk)), \
+             patch.object(app, '_prepared_bundle', return_value=bundle), \
+             patch.object(app, 'require_auth', return_value=None):
+            public = client.get('/api/public/analytics?account=dk&currency=DKK&period=ALL')
+            private = client.get('/api/private/holdings/analytics?account=dk&currency=DKK&period=ALL')
+        self.assertEqual(public.status_code, 200)
+        self.assertEqual(private.status_code, 200)
+        self.assertEqual(public.json['performance'][0], opening)
+        self.assertEqual(private.json['performance'][0], old)
+
 
 if __name__ == '__main__': unittest.main()
