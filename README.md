@@ -10,7 +10,7 @@ The public dashboard is read-only and opens without an account. Use the five tab
 
 ### Holdings
 
-Start with **Portfolio vs. S&P 500 (SPY)** to compare the portfolio’s price return with SPY over matching dates. Switch between the combined portfolio and the individual accounts, choose USD or DKK, and toggle whether ETFs are included. The chart opens on **Since Jan 2026**, measured from the 31 December 2025 close. **YTD** resets each year and **All** shows the available history.
+Start with **Portfolio vs. S&P 500 (SPY)** to compare the portfolio’s price return with SPY over matching dates. Switch between the combined portfolio and the individual accounts, choose USD or DKK, and toggle whether ETFs are included. The chart opens on **Since Jan 2026**, measured from the 31 December 2025 close. All public performance periods start at or after that close. **1Y** and **3Y** roll forward as more history becomes available, **YTD** resets each year, and **Max** always starts at the fixed baseline. Full available history can still be viewed on the private dashboard.
 
 - **Holdings allocation** and **Sector allocation** show how the portfolio is weighted by ticker and sector.
 - **Biggest gainers & losers** ranks individual stocks by price return over the selected period.

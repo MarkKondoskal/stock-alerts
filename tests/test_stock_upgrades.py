@@ -10,7 +10,7 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'web'))
 
-from account_public import _select_period
+from account_public import _select_period, public_period
 from performance_files import read_history
 from app import app
 from economic_calendar import fomc_actual, parse_rows
@@ -101,6 +101,17 @@ class StockUpgrades(unittest.TestCase):
         self.assertEqual(_select_period(rows[:3], 'SINCE2026', today=date(2026, 12, 31)),
                          _select_period(rows[:3], 'YTD', today=date(2026, 12, 31)))
         self.assertEqual(_select_period(rows[:1] + rows[2:], 'SINCE2026', today=date(2027, 1, 4)), [])
+
+    def test_public_periods_roll_only_after_the_fixed_baseline(self):
+        for period in ('1Y', '3Y', 'ALL'):
+            with self.subTest(period=period):
+                self.assertEqual(public_period(period, '2026-12-15'), 'SINCE2026')
+        self.assertEqual(public_period('1Y', '2027-01-04'), '1Y')
+        self.assertEqual(public_period('3Y', '2027-01-04'), 'SINCE2026')
+        self.assertEqual(public_period('3Y', '2029-01-08'), '3Y')
+        self.assertEqual(public_period('ALL', '2029-01-08'), 'SINCE2026')
+        self.assertEqual(public_period('YTD', '2027-01-04', today=date(2027, 1, 4)), 'YTD')
+        self.assertEqual(public_period('1M', '2026-01-20'), 'SINCE2026')
 
     def test_calendar_uses_release_and_reference_dates_separately(self):
         jobs = ['Friday, November 06, 2026 08:30 AM Employment Situation for October 2026']

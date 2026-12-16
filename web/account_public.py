@@ -159,13 +159,26 @@ def _series(csv_text, portfolio_col, spy_col):
         if day and p is not None and s is not None:result.append((day,p,s))
     return sorted(result)
 
+def _period_baseline(period, last, today):
+    start = _calendar_baseline(period, today)
+    if start is not None:
+        return start
+    days = PERIODS[period]
+    return last - timedelta(days=days) if days is not None else date.min
+
+
+def public_period(period, latest, today=None):
+    """Reuse the fixed window whenever a public selection reaches its opening date."""
+    if period == 'ALL':
+        return 'SINCE2026'
+    if latest and _period_baseline(period, date.fromisoformat(latest), today or date.today()) <= FIXED_PERFORMANCE_BASELINE:
+        return 'SINCE2026'
+    return period
+
+
 def _select_period(rows, period, today=None):
     if not rows:return []
-    last = date.fromisoformat(rows[-1][0])
-    days = PERIODS[period]
-    start = _calendar_baseline(period, today or date.today())
-    if start is None:
-        start = last - timedelta(days=days) if days is not None else date.min
+    start = _period_baseline(period, date.fromisoformat(rows[-1][0]), today or date.today())
     # A valid chart must have an observation at or before the start boundary.
     initial=[i for i,row in enumerate(rows) if date.fromisoformat(row[0])<=start]
     if period!='ALL' and not initial: return []
@@ -230,7 +243,7 @@ def _convert_series(rows, from_currency, to_currency, fx):
     return out
 
 
-def analytics(us,dk,account,period,read_csv,currency='USD',include_etfs=False):
+def analytics(us,dk,account,period,read_csv,currency='USD',include_etfs=False, *, public_only=False):
     if period not in PERIODS or currency not in ('USD','DKK'):
         raise ValueError('Invalid analytics period or currency')
     positions=_positions(us,dk,account,include_etfs)
@@ -275,11 +288,17 @@ def analytics(us,dk,account,period,read_csv,currency='USD',include_etfs=False):
         rows=_convert_series(raw,'DKK',currency,fx)
         note=f'Provisional Nordnet invested-securities return in {currency}, SPY in {currency}. Excludes idle cash and dividends.'
     note += ' ETFs included.' if include_etfs else ' ETFs excluded.'
-    performance=_select_period(sorted(rows),period)
-    if period == 'SINCE2026' and not performance:
+    rows.sort()
+    effective_period = period
+    if public_only:
+        baseline = FIXED_PERFORMANCE_BASELINE.isoformat()
+        rows = [row for row in rows if row[0] >= baseline]
+        effective_period = public_period(period, rows[-1][0] if rows else None)
+    performance = _select_period(rows, effective_period)
+    if effective_period == 'SINCE2026' and not performance:
         note += ' This window requires a matched portfolio and SPY closing value on 31 December 2025 and a later observation.'
-    gainers=_cached(('gainers',account,period,include_etfs,tuple(sorted(p['ticker'] for p in positions))),
-                    lambda:_gainers(positions,period),600)
+    gainers=_cached(('gainers',account,effective_period,include_etfs,tuple(sorted(p['ticker'] for p in positions))),
+                    lambda:_gainers(positions,effective_period),600)
     from performance_drivers import drivers
     contribution = drivers([{'date': p['date'], 'value': p['portfolio']} for p in performance], account, currency, include_etfs, read_csv)
     return {**contribution, 'period':period,'account':account,'currency':currency,'include_etfs':include_etfs,

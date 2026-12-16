@@ -759,7 +759,8 @@ def _private_csv(path):
 @app.get("/api/public/analytics")
 def public_analytics_get():
     """Public analytics: never return private quantities, values, or transactions."""
-    from account_public import PERIODS, analytics
+    from account_public import FIXED_PERFORMANCE_BASELINE, PERIODS, analytics, public_period
+    from prepared import select
 
     account = request.args.get("account", "combined").lower()
     period = request.args.get("period", "1M").upper()
@@ -771,9 +772,26 @@ def public_analytics_get():
         return jsonify({"error": "Invalid account or period."}), 400
     try:
         us, dk, bundle = _public_analytics_inputs()
-        key = f'{account}:{currency}:{int(include_etfs)}:{period}'
-        result = _prepared_result('analytics', key, us, dk, bundle=bundle)
-        response = jsonify(result if result is not None else analytics(us, dk, account, period, _private_csv, currency=currency, include_etfs=include_etfs))
+        key = f'{account}:{currency}:{int(include_etfs)}'
+        baseline = FIXED_PERFORMANCE_BASELINE.isoformat()
+        fixed = select(bundle, 'analytics', f'{key}:SINCE2026', us, dk)
+        fixed_through = fixed.get('performance_through') if fixed else None
+        result = None
+        if fixed_through:
+            effective_period = public_period(period, fixed_through)
+            result = _prepared_result('analytics', f'{key}:{effective_period}', us, dk, bundle=bundle)
+        if result is None or any(point['date'] < baseline
+                                 for series in ('performance', 'spy') for point in result.get(series, [])):
+            result = analytics(us, dk, account, period, _private_csv, currency=currency,
+                               include_etfs=include_etfs, public_only=True)
+        result = {**result, 'period': period}
+        if 'gainers' in result:
+            gainers = [row for row in result['gainers'] if row['from'] >= baseline]
+            if len(gainers) != len(result['gainers']):
+                omitted = {row['ticker'] for row in result['gainers'] if row['from'] < baseline}
+                result['missing_tickers'] = sorted(set(result.get('missing_tickers', [])) | omitted)
+            result['gainers'] = gainers
+        response = jsonify(result)
         response.headers["Cache-Control"] = "public, max-age=60"
         return response
     except (requests.RequestException, RuntimeError, ValueError, TypeError,
