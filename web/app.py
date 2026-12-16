@@ -1157,11 +1157,46 @@ def private_system_health_get():
     return response
 
 
+def _economic_dashboard_snapshot():
+    from datetime import datetime, timedelta, timezone
+    from public_cache import cached
+    from sentiment_data import ECONOMIC_SNAPSHOT_PATH
+
+    def load():
+        try:
+            snapshot, _ = get_file(ECONOMIC_SNAPSHOT_PATH, data=True)
+            generated = datetime.fromisoformat(snapshot['generated_at'])
+            age = datetime.now(timezone.utc) - generated
+            if (snapshot.get('schema') == 1 and snapshot.get('reports')
+                    and timedelta(0) <= age <= timedelta(hours=8)):
+                return snapshot
+        except (requests.RequestException, ValueError, KeyError, TypeError, RuntimeError, OSError):
+            pass
+        return None
+
+    cfg = config()
+    return cached(('economic-dashboard', cfg['data_repo'], cfg['data_branch'], cfg['token']), load)
+
+
 @app.get("/api/public/economic-calendar")
 def economic_calendar_get():
     import time
+    from datetime import datetime, timezone
     from economic_calendar import calendar
-    response = jsonify(calendar(int(time.time() // 900)))
+    snapshot = _economic_dashboard_snapshot()
+    if snapshot and snapshot.get('calendar', {}).get('events'):
+        current = datetime.now(timezone.utc)
+        prepared = snapshot['calendar']
+        fields = {'name', 'reference', 'estimate', 'release', 'previous', 'actual', 'forecast',
+                  'schedule_source', 'reading_source'}
+        events = [{**{key: value for key, value in event.items() if key in fields},
+                   'upcoming': current < datetime.fromisoformat(event['release'])}
+                  for event in prepared['events']]
+        result = {'events': events, 'schedule_warnings': prepared['schedule_warnings'],
+                  'readings_configured': prepared['readings_configured']}
+    else:
+        result = calendar(int(time.time() // 900))
+    response = jsonify(result)
     response.headers['Cache-Control'] = 'public, max-age=300'
     return response
 
@@ -1171,7 +1206,7 @@ def public_sentiment_get():
     """Read-only public market sentiment. No portfolio files, tokens or account values."""
     try:
         from sentiment_data import get_sentiment_dashboard
-        response = jsonify(get_sentiment_dashboard())
+        response = jsonify(get_sentiment_dashboard(_economic_dashboard_snapshot()))
         response.headers["Cache-Control"] = "public, max-age=120"
         return response
     except Exception:

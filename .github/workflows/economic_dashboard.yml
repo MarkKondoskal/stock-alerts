@@ -1,0 +1,45 @@
+name: Prepare economic dashboard
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/economic_dashboard.yml'
+      - 'alerts/prepare_economic_dashboard.py'
+      - 'web/economic_calendar.py'
+      - 'web/sentiment_data.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-economic-dashboard
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      STOCKALERTS_DATA_REPOSITORY: ${{ vars.STOCKALERTS_DATA_REPOSITORY }}
+      STOCKALERTS_DATA_BRANCH: ${{ vars.STOCKALERTS_DATA_BRANCH || 'main' }}
+      STOCKALERTS_DATA_TOKEN: ${{ secrets.STOCKALERTS_DATA_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify private data repository
+        env:
+          GH_TOKEN: ${{ secrets.STOCKALERTS_DATA_TOKEN }}
+        run: |
+          test -n "$STOCKALERTS_DATA_REPOSITORY" && test -n "$GH_TOKEN"
+          test "$(gh api "repos/$STOCKALERTS_DATA_REPOSITORY" --jq .private)" = true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'requests>=2.31,<3' 'beautifulsoup4>=4.12,<5'
+      - name: Fetch and publish economic readings
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: python alerts/prepare_economic_dashboard.py
