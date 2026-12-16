@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'web'))
 from account_public import _select_period, public_period
 from performance_files import read_history
 from app import app
-from economic_calendar import fomc_actual, parse_bls_release_rows, parse_rows
+from economic_calendar import ET, fomc_actual, fred_bls_dates, parse_bls_release_rows, parse_rows, readings
 from system_health import summarize
 from trade_manager import correct_trade, record_trade
 
@@ -119,6 +119,19 @@ class StockUpgrades(unittest.TestCase):
             ('2027-01-08', 'Jobs', '2026-12-01', ''),
             ('2027-01-08', 'Unemployment', '2026-12-01', ''),
         ])
+
+    def test_fred_supplies_upcoming_dates_without_missing_reference_readings(self):
+        response = Mock()
+        response.json.return_value = {'release_dates': [{'date': '2027-01-08'}, {'date': '2027-02-05'}]}
+        with patch('economic_calendar.requests.get', return_value=response) as get:
+            result = fred_bls_dates(50, date(2026, 12, 16), date(2027, 1, 30), 'test-key')
+        self.assertEqual(result, [date(2027, 1, 8)])
+        self.assertEqual(get.call_args.kwargs['params']['include_release_dates_with_no_data'], 'true')
+        release = datetime(2027, 1, 8, 8, 30, tzinfo=ET)
+        with patch('economic_calendar.fomc_actual') as fomc, patch('economic_calendar.observations') as observations:
+            self.assertEqual(readings('Nonfarm payrolls (MoM)', '', release, '', release), (None, None))
+        fomc.assert_not_called()
+        observations.assert_not_called()
 
     def test_calendar_uses_release_and_reference_dates_separately(self):
         jobs = ['Friday, November 06, 2026 08:30 AM Employment Situation for October 2026']
