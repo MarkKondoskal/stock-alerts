@@ -1193,6 +1193,7 @@ def economic_calendar_get():
                    'upcoming': current < datetime.fromisoformat(event['release'])}
                   for event in prepared['events']]
         result = {'events': events, 'schedule_warnings': prepared['schedule_warnings'],
+                  'schedule_fallbacks': prepared.get('schedule_fallbacks', []),
                   'readings_configured': prepared['readings_configured']}
     else:
         result = calendar(int(time.time() // 900))
