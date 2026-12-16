@@ -873,7 +873,9 @@ activateTab("holdings");
 
 ------------------------- */
 
-const PERFORMANCE_PERIODS = ["1D", "1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "ALL"];
+const PERFORMANCE_PERIODS = ["1D", "1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "SINCE2026", "ALL"];
+
+const PERIOD_LABELS = { SINCE2026: "Since Jan 2026", ALL: "All" };
 
 const GAINER_PERIODS = ["1D", "1W", "1M", "3M", "6M", "YTD", "1Y"];
 
@@ -899,7 +901,7 @@ function setAccountStatus(message) {
 
 let accountGeneration = 0;
 
-let performancePeriod = "YTD";
+let performancePeriod = "SINCE2026";
 
 let gainerPeriod = "1M";
 
@@ -927,7 +929,7 @@ function selector(id, periods, selected, callback) {
 
         button.className = `analytics-period ${period === selected ? "active" : ""}`;
 
-        button.textContent = period === "ALL" ? "All" : period;
+        button.textContent = PERIOD_LABELS[period] ?? period;
 
         button.setAttribute("aria-pressed", String(period === selected));
 
@@ -1031,7 +1033,7 @@ async function updatePerformance() {
 
     const note = document.getElementById("performanceNote");
 
-    document.getElementById("performancePeriodLabel").textContent = period === "ALL" ? "All" : period;
+    document.getElementById("performancePeriodLabel").textContent = PERIOD_LABELS[period] ?? period;
 
     note.textContent = "Loading market history…";
 

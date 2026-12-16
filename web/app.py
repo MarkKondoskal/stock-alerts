@@ -759,18 +759,17 @@ def _private_csv(path):
 @app.get("/api/public/analytics")
 def public_analytics_get():
     """Public analytics: never return private quantities, values, or transactions."""
+    from account_public import PERIODS, analytics
+
     account = request.args.get("account", "combined").lower()
     period = request.args.get("period", "1M").upper()
     currency = request.args.get("currency", "USD").upper()
     include_etfs = request.args.get("etfs", "excluded").lower() == "included"
     if request.args.get("etfs", "excluded").lower() not in ("included", "excluded"):
         return jsonify({"error": "Invalid ETF mode."}), 400
-    if currency not in ("USD", "DKK") or account not in ("combined", "us", "dk") or period not in (
-        "1D", "1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "ALL"
-    ):
+    if currency not in ("USD", "DKK") or account not in ("combined", "us", "dk") or period not in PERIODS:
         return jsonify({"error": "Invalid account or period."}), 400
     try:
-        from account_public import analytics
         us, dk, bundle = _public_analytics_inputs()
         key = f'{account}:{currency}:{int(include_etfs)}:{period}'
         result = _prepared_result('analytics', key, us, dk, bundle=bundle)

@@ -89,6 +89,19 @@ class StockUpgrades(unittest.TestCase):
         ])
         self.assertEqual(_select_period(rows[:2], 'YTD', today=date(2027, 1, 1)), [])
 
+    def test_fixed_performance_window_keeps_original_baseline_after_new_year(self):
+        rows = [('2025-12-30', 5, 2), ('2025-12-31', 10, 5),
+                ('2026-12-31', 20, 10), ('2027-01-04', 26, 12.2)]
+        fixed = _select_period(rows, 'SINCE2026', today=date(2027, 1, 4))
+        self.assertEqual(fixed, [
+            {'date': '2025-12-31', 'portfolio': 0, 'spy': 0},
+            {'date': '2026-12-31', 'portfolio': 9.091, 'spy': 4.762},
+            {'date': '2027-01-04', 'portfolio': 14.545, 'spy': 6.857},
+        ])
+        self.assertEqual(_select_period(rows[:3], 'SINCE2026', today=date(2026, 12, 31)),
+                         _select_period(rows[:3], 'YTD', today=date(2026, 12, 31)))
+        self.assertEqual(_select_period(rows[:1] + rows[2:], 'SINCE2026', today=date(2027, 1, 4)), [])
+
     def test_calendar_uses_release_and_reference_dates_separately(self):
         jobs = ['Friday, November 06, 2026 08:30 AM Employment Situation for October 2026']
         self.assertEqual(len(list(parse_rows(jobs, 2026, 'bls'))), 2)
