@@ -35,6 +35,7 @@ function privateChart(id,type,data,options={}){
     delete document.getElementById(id).parentElement.dataset.message;
 }
 function privateEmptyChart(id, message = 'No data available') {
+    if (id === 'private-drivers-chart') PerformanceDrivers.resetWaterfall(id);
     privateCharts[id]?.destroy();
     delete privateCharts[id];
     document.getElementById(id).parentElement.dataset.message = message;
@@ -59,6 +60,7 @@ function prepareCards(group, key) {
         for (const id of ['private-realized-note', 'private-total-pl-note', 'private-unrealized-pct', 'private-valuation-note']) privateSet(id, '');
         document.getElementById('private-holdings-rows').innerHTML = '<tr><td colspan="11">Loading holdings…</td></tr>';
     } else if (group === 'performance') {
+        HoldingsRisk.clear();
         privateSet('private-performance-return', 'Loading…');
         privateSet('private-spy-difference', '—');
         privateSet('private-performance-baseline', '');
@@ -174,6 +176,7 @@ async function privateLoadPerformance(version, background=false){
         const spy=new Map((result.spy||[]).map(p=>[p.date,Number(p.value)]));
         const aligned=(result.performance||[]).filter(p=>spy.has(p.date));
         if(aligned.length<2){
+            HoldingsRisk.clear();
             delete displayed.performance;
             document.getElementById('private-cagr').hidden = true;
             privateEmptyChart('private-performance-chart');
@@ -198,6 +201,7 @@ async function privateLoadPerformance(version, background=false){
                 tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${privatePercent(c.parsed.y)}`}}},
                 scales:{x:{grid:{display:false},ticks:{color:'#92929f',maxTicksLimit:6,maxRotation:0}},
                     y:{position:'right',grid:{color:'#ffffff16'},ticks:{color:'#92929f',callback:n=>n+'%'}}}});
+        HoldingsRisk.attach(privateCharts['private-performance-chart'], aligned.map(p => p.date), intraday);
         displayed.performance = key;
         const freshness=intraday && result.oldest_quote_at
             ? ' Oldest quote in latest point: '+clock(result.oldest_quote_at)+'. Refreshes every 5 minutes while visible.'
