@@ -635,6 +635,16 @@ function renderTargetChips(targets) {
 
 
 
+function watchlistStamp(rows) {
+    const times = rows.map(row => Date.parse(row.market?.fetched_at)).filter(Number.isFinite);
+    if (!times.length) return 'Watchlist update time unavailable';
+    const when = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Copenhagen', day: 'numeric', month: 'short', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', timeZoneName: 'short'
+    }).format(Math.max(...times));
+    return `Watchlist updated ${when} (Europe/Copenhagen)`;
+}
+
 function renderWatchlist(payload) {
 
     const watchlist = asArray(payload, [
@@ -661,6 +671,7 @@ function renderWatchlist(payload) {
 
 
 
+    document.getElementById("watchlistUpdated").textContent = watchlistStamp(watchlist);
     elements.watchlistCount.textContent =
 
         `${watchlist.length} ${watchlist.length === 1 ? "ticker" : "tickers"}`;
@@ -733,7 +744,7 @@ function renderWatchlist(payload) {
 
 
 
-                <td>${WatchlistUI.price(item.market)}</td><td>${WatchlistUI.valuations(item.market)}</td><td>${WatchlistUI.proximity(item,item.market)}</td><td>${priceTargets}</td>
+                <td>${WatchlistUI.price(item.market, {showDate: false})}</td><td>${WatchlistUI.valuations(item.market)}</td><td>${WatchlistUI.proximity(item,item.market)}</td><td>${priceTargets}</td>
 
 
 
@@ -809,6 +820,7 @@ async function loadWatchlistData() {
 
 
 
+        document.getElementById("watchlistUpdated").textContent = "";
         elements.watchlistCount.textContent = "Unavailable";
 
         errors.push("watchlist");
@@ -1021,7 +1033,37 @@ function applyPerformanceColor(element, value) {
 
 
 
+function publicDate(value) {
+    const day = typeof value === 'string' ? value.slice(0, 10) : '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) ? day : null;
+}
+
+window.publicUpdatedStamp = dates => {
+    const latest = dates.map(publicDate).filter(Boolean).sort().pop();
+    return latest ? `Updated ${latest}` : 'Update date unavailable';
+};
+
+const freshness = {holdings: 'loading…', prices: 'loading…', performance: 'loading…'};
+
+function showFreshness(changes) {
+    Object.assign(freshness, changes);
+    document.getElementById('publicDataFreshness').textContent =
+        `Holdings as of ${freshness.holdings} · Prices through ${freshness.prices} · Performance through ${freshness.performance}`;
+}
+
+function snapshotDates(info, account) {
+    const dates = info.positions_as_of || {};
+    const us = publicDate(dates.us) || 'unavailable';
+    const dk = publicDate(dates.dk) || 'unavailable';
+    let holdings = account === 'dk' ? dk : us;
+    if (account === 'combined' && us !== dk) holdings = `US ${us} / DK ${dk}`;
+    const prices = publicDate(info.market_data_through)
+        || Object.values(info.quote_dates || {}).map(publicDate).filter(Boolean).sort()[0];
+    return {holdings, prices: prices || 'unavailable'};
+}
+
 async function updatePerformance() {
+    showFreshness({performance: 'loading…'});
 
     const period = performancePeriod;
 
@@ -1063,9 +1105,7 @@ async function updatePerformance() {
 
         if (aligned.length < 2) {
 
-            const freshness = document.getElementById('publicDataFreshness');
-
-            if (freshness) freshness.textContent = `Holdings snapshots: ${freshness.dataset.positionsDate || 'not available'} · Market prices through: ${freshness.dataset.marketDataThrough || 'loading…'} · Performance history unavailable for this selection.`;
+            showFreshness({performance: publicDate(info.performance_through) || 'unavailable'});
 
             if (analyticsCharts.performanceChart) analyticsCharts.performanceChart.destroy();
 
@@ -1093,19 +1133,7 @@ async function updatePerformance() {
 
         const comparisonEnd = String(aligned[aligned.length - 1].date).slice(0,10);
 
-        const dataFreshness = document.getElementById('publicDataFreshness');
-
-        if (dataFreshness) {
-
-            dataFreshness.dataset.performanceDate = comparisonEnd;
-
-            const positionsDate = dataFreshness.dataset.positionsDate || 'not available';
-
-            const pending = positionsDate.split(' / ').some(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && d > comparisonEnd);
-
-            dataFreshness.textContent = `Holdings snapshots: ${positionsDate} · Market prices through: ${dataFreshness.dataset.marketDataThrough || 'loading…'} · Performance through: ${comparisonEnd}.` + (pending ? ' Historical return update pending.' : ' Returns refresh after private recalculation.');
-
-        }
+        showFreshness({performance: comparisonEnd});
 
         const primary = document.getElementById("performanceReturn");
 
@@ -1169,6 +1197,7 @@ async function updatePerformance() {
 
         if (period !== performancePeriod || generation !== accountGeneration || currencyAtRequest !== selectedCurrency) return;
 
+        if (freshness.performance === 'loading…') showFreshness({performance: 'unavailable'});
         note.textContent = `Performance unavailable: ${error.message}`;
 
     }
@@ -1198,26 +1227,17 @@ function doughnut(id, names, values) {
 
 
 function updateAllocation(info) {
-
-    if (Array.isArray(info.holdings)) {
-
-        renderHoldings({ positions: info.holdings, position_count: info.holdings.length,
-
-                         allocation_basis: "Market value" });
-
-        if (window.Chart) {
-
-            doughnut("holdingsChart", info.holdings.map(h => h.ticker), info.holdings.map(h => h.allocation_pct));
-
-            doughnut("sectorChart", info.sectors.map(h => h.sector), info.sectors.map(h => h.allocation_pct));
-
-        }
-
+    renderHoldings({positions: info.holdings});
+    if (!window.Chart) return;
+    // A chart failure should never hide a successfully loaded table.
+    try {
+        doughnut("holdingsChart", info.holdings.map(h => h.ticker), info.holdings.map(h => h.allocation_pct));
+        const sectors = info.sectors || [];
+        doughnut("sectorChart", sectors.map(h => h.sector), sectors.map(h => h.allocation_pct));
+    } catch (error) {
+        console.error("Could not draw allocation charts:", error);
     }
-
 }
-
-
 
 async function updateGainers() {
 
@@ -1297,66 +1317,35 @@ async function updateGainers() {
 let snapshotRequestId = 0;
 
 async function loadFixedAllocation() {
-
     const requestId = ++snapshotRequestId;
-
     const account = selectedAccount;
+    const url = `${SNAPSHOT_API}?account=${encodeURIComponent(account)}&currency=${selectedCurrency}&etfs=${includeEtfs ? "included" : "excluded"}`;
+    showFreshness({holdings: 'loading…', prices: 'loading…'});
+    setAccountStatus(`Loading ${ACCOUNT_LABELS[account]} holdings…`);
 
-    const currencyAtRequest = selectedCurrency;
-
-    const etfsAtRequest = includeEtfs;
-
-    try {
-
-        // Dedicated current snapshot: never depend on chart period.
-
-        const info = await fetchJson(`${SNAPSHOT_API}?account=${encodeURIComponent(account)}&currency=${selectedCurrency}&etfs=${includeEtfs ? "included" : "excluded"}`);
-
-        if (requestId === snapshotRequestId && account === selectedAccount && currencyAtRequest === selectedCurrency && etfsAtRequest === includeEtfs) {
-
+    for (let attempt = 0; attempt < 2; attempt++) {
+        if (requestId !== snapshotRequestId) return;
+        try {
+            const info = await fetchJson(url);
+            if (requestId !== snapshotRequestId) return;
+            if (!Array.isArray(info?.holdings)) throw new Error('Invalid holdings snapshot');
             updateAllocation(info);
-
+            showFreshness(snapshotDates(info, account));
             setAccountStatus(`Showing ${ACCOUNT_LABELS[account]} holdings`);
-
-            const freshness = document.getElementById('publicDataFreshness');
-
-            if (freshness) {
-
-                const dates = Object.values(info.positions_as_of || {}).filter(Boolean);
-
-                freshness.dataset.marketDataThrough = info.market_data_through || 'unavailable';
-
-                const positionsDate = dates.length ? dates.map(d=>String(d).slice(0,10)).join(' / ') : 'not available';
-
-                freshness.dataset.positionsDate = positionsDate;
-
-                const performanceDate = freshness.dataset.performanceDate;
-
-                const pending = performanceDate && dates.some(d=>String(d).slice(0,10)>performanceDate);
-
-                freshness.textContent = `Holdings snapshots: ${positionsDate} · Performance through: ${performanceDate || 'loading…'}.` + (pending ? ' Historical return update pending.' : ' Individual trades remain private.');
-
+            return;
+        } catch (error) {
+            if (requestId !== snapshotRequestId) return;
+            if (attempt === 0) {
+                await new Promise(resolve => setTimeout(resolve, 750));
+                continue;
             }
-
-        }
-
-    } catch (error) {
-
-        console.error("Could not load fixed allocation:", error);
-
-        if (requestId === snapshotRequestId) {
-
+            console.error("Could not load fixed allocation:", error);
+            showFreshness({holdings: 'unavailable', prices: 'unavailable'});
             setAccountStatus(`Could not load ${ACCOUNT_LABELS[account]} holdings. Try Refresh data.`);
-
             elements.holdingsBody.innerHTML = `<tr><td colspan="6" class="public-empty">Current holdings unavailable. Refresh to retry.</td></tr>`;
-
         }
-
     }
-
 }
-
-
 
 function initializeAnalytics() {
 
@@ -1399,6 +1388,7 @@ elements.refreshButton.addEventListener("click", () => {
     if (!elements.tradeActivityPanel.hidden) window.loadPublicTradeActivity(selectedAccount);
 
     if (elements.holdingsPanel.hidden) return;
+    accountGeneration++;
 
     analyticsRequests.clear();
 
@@ -1420,8 +1410,6 @@ function selectCurrency(currency) {
 
     accountGeneration++;
 
-    snapshotRequestId++;
-
     analyticsRequests.clear();
 
     for (const button of document.querySelectorAll('.currency-option')) {
@@ -1433,8 +1421,6 @@ function selectCurrency(currency) {
         button.setAttribute('aria-pressed', String(active));
 
     }
-
-    setAccountStatus(`Displaying ${ACCOUNT_LABELS[selectedAccount]} in ${currency}…`);
 
     loadFixedAllocation();
 
@@ -1462,8 +1448,6 @@ function selectEtfs(value) {
 
     accountGeneration++;
 
-    snapshotRequestId++;
-
     analyticsRequests.clear();
 
     for (const button of document.querySelectorAll(".etf-option")) {
@@ -1475,8 +1459,6 @@ function selectEtfs(value) {
         button.setAttribute("aria-pressed", String(active));
 
     }
-
-    setAccountStatus(`Loading ${ACCOUNT_LABELS[selectedAccount]} · ETFs ${value}…`);
 
     loadFixedAllocation();
 
@@ -1506,11 +1488,7 @@ function selectAccount(account) {
         button.setAttribute('aria-pressed', String(active));
     }
 
-    setAccountStatus(`Loading ${ACCOUNT_LABELS[account]} holdings and performance…`);
-
     accountGeneration++;
-
-    snapshotRequestId++;
 
     analyticsRequests.clear();
 

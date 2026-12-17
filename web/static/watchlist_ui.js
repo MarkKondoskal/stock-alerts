@@ -1,8 +1,9 @@
 (function (root) {
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const finite = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
-  function price(market = {}) {
+  function price(market = {}, {showDate = true} = {}) {
     const value = finite(market.price) ? `${esc(market.currency || '')} ${market.price.toLocaleString(undefined, {maximumFractionDigits: 2})}` : 'Unavailable';
+    if (!showDate) return value;
     const when = market.price_as_of ? new Date(market.price_as_of).toLocaleString() : market.fetched_at ? `Fetched ${new Date(market.fetched_at).toLocaleString()}; quote time unavailable` : 'Waiting for market-data update';
     const saved = market.snapshot_delayed ? 'Saved data · ' : '';
     return `${value}<small class="watch-market-date">${esc(saved + when)}</small>`;

@@ -81,7 +81,9 @@
       if (!response.ok) throw new Error('Trade activity temporarily unavailable.');
       const {trades} = await response.json();
       if (request !== tradeRequest) return;
-      node.replaceChildren(trades.length
+      const updated = element('small', window.publicUpdatedStamp(trades.map(trade => trade.date)));
+      updated.className = 'public-muted';
+      node.replaceChildren(updated, trades.length
         ? tradeFeed(trades)
         : element('p', 'No buys or sells are available.'));
     } catch {
