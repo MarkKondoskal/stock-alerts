@@ -35,7 +35,6 @@ function privateChart(id,type,data,options={}){
     delete document.getElementById(id).parentElement.dataset.message;
 }
 function privateEmptyChart(id, message = 'No data available') {
-    if (id === 'private-drivers-chart') PerformanceDrivers.resetWaterfall(id);
     privateCharts[id]?.destroy();
     delete privateCharts[id];
     document.getElementById(id).parentElement.dataset.message = message;
@@ -201,7 +200,8 @@ async function privateLoadPerformance(version, background=false){
                 tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${privatePercent(c.parsed.y)}`}}},
                 scales:{x:{grid:{display:false},ticks:{color:'#92929f',maxTicksLimit:6,maxRotation:0}},
                     y:{position:'right',grid:{color:'#ffffff16'},ticks:{color:'#92929f',callback:n=>n+'%'}}}});
-        HoldingsRisk.attach(privateCharts['private-performance-chart'], aligned.map(p => p.date), intraday);
+        if (intraday) HoldingsRisk.clear();
+        else HoldingsRisk.render(aligned, spy);
         displayed.performance = key;
         const freshness=intraday && result.oldest_quote_at
             ? ' Oldest quote in latest point: '+clock(result.oldest_quote_at)+'. Refreshes every 5 minutes while visible.'

@@ -37,34 +37,3 @@ test('explains which visible contributions are omitted from the price ranking', 
   ui.render({drivers, missing_tickers: ['FPS']}, options);
   assert.doesNotMatch(note.textContent, /omitted from the price ranking/);
 });
-
-test('waterfall keeps eight gains and four largest losses, reconciling Other to portfolio return', () => {
-  const {ui} = setup();
-  const drivers = [9,8,7,6,5,4,3,2,1,-1,-2,-3,-4,-5,-9].map((contribution_pp, i) =>
-    ({ticker: 'T' + i, contribution_pp}));
-  const {bars, grouped} = ui.waterfall({drivers, performance: [{value: 0}, {value: 21.001}], drivers_total_pp: 21});
-  assert.equal(bars.length, 14);
-  assert.deepEqual(Array.from(grouped, row => row.contribution_pp), [1,-1,-2]);
-  assert.equal(bars.find(bar => bar.label === 'Other').value.toFixed(3), '-1.999');
-  let sum = 0;
-  for (const bar of bars.slice(0, -1)) {
-    assert.equal(bar.start, sum);
-    sum += bar.value;
-    assert.equal(bar.end, sum);
-  }
-  assert.ok(Math.abs(sum - bars.at(-1).end) < 1e-9);
-  assert.equal(bars.at(-1).start, 0);
-  assert.equal(bars.at(-1).end, 21.001);
-});
-
-test('short waterfall sorts all contributors and respects a separate attribution window', () => {
-  const {ui} = setup();
-  const info = {
-    drivers: [{ticker: 'A', contribution_pp: -4}, {ticker: 'B', contribution_pp: 1}],
-    gainers_window: {from: '2026-01-02', through: '2026-01-05'},
-    performance: [{date: '2026-01-02', value: 0}, {date: '2026-01-06', value: 8}],
-    drivers_total_pp: -3
-  };
-  assert.deepEqual(Array.from(ui.waterfall(info).bars, bar => bar.value), [1,-4,-3]);
-  assert.equal(ui.waterfall({...info, drivers_total_pp: 10}), null);
-});

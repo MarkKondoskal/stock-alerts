@@ -9,10 +9,8 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/static/holdings_ris
 const risk = vm.runInContext('HoldingsRisk', context);
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, actual + ' vs ' + expected);
 
-test('drawdown uses wealth relative to each running peak and resets on recovery', () => {
+test('max drawdown retains the worst decline after recovery', () => {
   const values = [0, 25, 0, 25, 50, 35];
-  const expected = [0, 0, -20, 0, 0, -10];
-  risk.drawdowns(values).forEach((value, i) => near(value, expected[i]));
   const series = values.concat(Array(14).fill(50));
   near(risk.metrics(series, series).maxDrawdown, -20);
 });

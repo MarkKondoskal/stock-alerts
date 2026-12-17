@@ -1195,7 +1195,7 @@ async function updatePerformance() {
 
                             label: c => `${c.dataset.label}: ${performancePct(c.parsed.y)}` } } } });
 
-        HoldingsRisk.attach(analyticsCharts.performanceChart, aligned.map(p => p.date));
+        HoldingsRisk.render(aligned, spy);
         note.textContent = `Matched comparison: ${comparisonStart} to ${comparisonEnd}. ${info.performance_note}`;
 
     } catch (error) {
@@ -1247,11 +1247,7 @@ function updateAllocation(info) {
 async function updateGainers() {
 
     const period = gainerPeriod;
-    const clearDriver = id => {
-        if (id === 'driversChart') PerformanceDrivers.resetWaterfall(id);
-        analyticsCharts[id]?.destroy();
-        delete analyticsCharts[id];
-    };
+    const clearDriver = id => {if(analyticsCharts[id]){analyticsCharts[id].destroy();delete analyticsCharts[id];}};
     clearDriver('driversChart');
     document.getElementById('driversNote').textContent='Loading portfolio contributions…';
 
