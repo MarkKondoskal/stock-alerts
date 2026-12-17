@@ -42,3 +42,24 @@
 .trade-note-editor textarea{width:100%;resize:vertical;background:#09090b;color:var(--text);border:1px solid #35353d;border-radius:8px;padding:8px}
 .trade-note-editor small{white-space:normal}
 #trade-form [hidden]{display:none}
+
+.cagr {
+    color: #b6b6c0;
+    font-size: .88rem;
+    font-variant-numeric: tabular-nums;
+}
+.private-chart-frame[data-message]::after {
+    content: attr(data-message);
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: #a1a1aa;
+}
+.dashboard-retry { margin: 4px 8px; }
+#watchlist-status { margin-bottom: 8px; }
+@media (max-width: 500px) {
+    .private-performance-line { flex-direction: column; align-items: flex-start; }
+    .private-comparison { text-align: left; }
+    #watchlist .actions { flex-wrap: wrap; }
+}

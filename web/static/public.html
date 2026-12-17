@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#0b0b0b">
     <title>StockAlerts — Public Dashboard</title>
-    <link rel="stylesheet" href="/static/styles.css">
+    <link rel="stylesheet" href="/static/styles.css?v=holdings-loading-1">
     <link rel="stylesheet" href="/static/sentiment.css?v=sentiment-macro-fix-20261024-2">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js" defer></script>
 
@@ -41,6 +41,7 @@
 
         .public-tabs {
             display: flex;
+            flex-wrap: wrap;
             gap: 8px;
             border-bottom: 1px solid #303030;
             margin-bottom: 24px;
@@ -440,6 +441,7 @@
                         <div class="performance-primary">
                             <div class="performance-label">Portfolio return <span id="performancePeriodLabel">Since Jan 2026</span></div>
                             <div id="performanceReturn" class="performance-big">—</div>
+                            <small id="public-cagr" class="cagr" hidden></small>
                             <div id="performanceBaseline" class="performance-baseline">Loading comparable history…</div>
                         </div>
                         <div class="performance-context">
@@ -584,7 +586,7 @@
         </footer>
     </main>
 
-    <script src="/static/stock_upgrades.js?v=public-freshness-1" defer></script><script src="/static/watchlist_ui.js?v=public-freshness-1" defer></script><script src="/static/drivers_ui.js?v=2" defer></script><script src="/static/research.js?v=public-freshness-1" defer></script><script src="/static/public.js?v=public-freshness-1" defer></script>
+    <script src="/static/stock_upgrades.js?v=public-freshness-1" defer></script><script src="/static/watchlist_ui.js?v=public-freshness-1" defer></script><script src="/static/drivers_ui.js?v=2" defer></script><script src="/static/research.js?v=public-freshness-1" defer></script><script src="/static/cagr.js?v=1" defer></script><script src="/static/public.js?v=holdings-loading-1" defer></script>
     <script src="/static/sentiment_ui.js?v=economic-snapshot-1" defer></script>
 </body>
 </html>

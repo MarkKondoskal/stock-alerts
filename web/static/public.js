@@ -1063,6 +1063,8 @@ function snapshotDates(info, account) {
 }
 
 async function updatePerformance() {
+    const cagr = document.getElementById('public-cagr');
+    cagr.hidden = true;
     showFreshness({performance: 'loading…'});
 
     const period = performancePeriod;
@@ -1138,6 +1140,7 @@ async function updatePerformance() {
         const primary = document.getElementById("performanceReturn");
 
         primary.textContent = performancePct(pLast);
+        renderCagr(cagr, period, aligned);
 
         applyPerformanceColor(primary, pLast);
 
