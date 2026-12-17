@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#0b0b0b">
     <title>StockAlerts — Public Dashboard</title>
-    <link rel="stylesheet" href="/static/styles.css?v=holdings-loading-1">
+    <link rel="stylesheet" href="/static/styles.css?v=risk-1">
     <link rel="stylesheet" href="/static/sentiment.css?v=sentiment-macro-fix-20261024-2">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js" defer></script>
 
@@ -450,7 +450,21 @@
                             <span id="performanceDifferenceLabel">Percentage-point difference</span>
                         </div>
                     </div>
+                    <div id="risk-strip" hidden>
+                        <dl>
+                            <div><dt>Volatility</dt><dd data-stat="volatility"></dd></div>
+                            <div><dt>Sharpe</dt><dd data-stat="sharpe"></dd></div>
+                            <div><dt>Max drawdown</dt><dd data-stat="maxDrawdown"></dd></div>
+                            <div><dt>Beta vs SPY</dt><dd data-stat="beta"></dd></div>
+                        </dl>
+                        <p>Matched daily returns · Volatility and Sharpe annualised with √252 · 0% risk-free rate · Beta = covariance with SPY ÷ SPY variance.</p>
+                    </div>
                     <div class="analytics-chart performance-plot"><canvas id="performanceChart" role="img" aria-label="Portfolio and SPY performance line chart"></canvas></div>
+                    <div id="performance-views" role="group" aria-label="Chart view" hidden>
+                        <button type="button" data-view="return" aria-pressed="true">Return</button>
+                        <button type="button" data-view="drawdown" aria-pressed="false">Drawdown</button>
+                    </div>
+                    <div id="drawdown-legend" aria-live="polite" hidden></div>
                     <div class="performance-bottom">
                         <div class="performance-legend">
                             <div class="performance-pill"><span class="performance-dot portfolio-dot"></span><span>Portfolio</span><strong id="performancePortfolioPill">—</strong></div>
@@ -586,7 +600,7 @@
         </footer>
     </main>
 
-    <script src="/static/stock_upgrades.js?v=public-freshness-1" defer></script><script src="/static/watchlist_ui.js?v=public-freshness-1" defer></script><script src="/static/drivers_ui.js?v=2" defer></script><script src="/static/research.js?v=public-freshness-1" defer></script><script src="/static/cagr.js?v=1" defer></script><script src="/static/public.js?v=holdings-loading-1" defer></script>
+    <script src="/static/stock_upgrades.js?v=public-freshness-1" defer></script><script src="/static/watchlist_ui.js?v=public-freshness-1" defer></script><script src="/static/drivers_ui.js?v=risk-1" defer></script><script src="/static/research.js?v=public-freshness-1" defer></script><script src="/static/holdings_risk.js?v=1" defer></script><script src="/static/cagr.js?v=1" defer></script><script src="/static/public.js?v=risk-1" defer></script>
     <script src="/static/sentiment_ui.js?v=economic-snapshot-1" defer></script>
 </body>
 </html>
