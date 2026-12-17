@@ -32,12 +32,63 @@ function privateChart(id,type,data,options={}){
     if(privateCharts[id]) privateCharts[id].destroy();
     privateCharts[id]=new Chart(document.getElementById(id),{type,data,options:{responsive:true,maintainAspectRatio:false,
         color:'#aaa',animation:{duration:120},...options}});
+    delete document.getElementById(id).parentElement.dataset.message;
 }
-function privateEmptyChart(id){if(privateCharts[id]){privateCharts[id].destroy();delete privateCharts[id];}}
+function privateEmptyChart(id, message = 'No data available') {
+    privateCharts[id]?.destroy();
+    delete privateCharts[id];
+    document.getElementById(id).parentElement.dataset.message = message;
+}
+
+const chartGroups = {
+    snapshot: ['private-holdings-chart', 'private-sector-chart'],
+    performance: ['private-performance-chart'],
+    gainers: ['private-gainers-chart', 'private-drivers-chart']
+};
+const displayed = {};
+
+function prepareCards(group, key) {
+    if (displayed[group] === key) return;
+    delete displayed[group];
+    for (const id of chartGroups[group]) privateEmptyChart(id, 'Loading…');
+    if (group === 'snapshot') {
+        document.querySelectorAll('.private-metrics strong').forEach(node => {
+            node.textContent = 'Loading…';
+            privateColor(node, 0);
+        });
+        for (const id of ['private-realized-note', 'private-total-pl-note', 'private-unrealized-pct', 'private-valuation-note']) privateSet(id, '');
+        document.getElementById('private-holdings-rows').innerHTML = '<tr><td colspan="11">Loading holdings…</td></tr>';
+    } else if (group === 'performance') {
+        privateSet('private-performance-return', 'Loading…');
+        privateSet('private-spy-difference', '—');
+        privateSet('private-performance-baseline', '');
+        document.getElementById('private-cagr').hidden = true;
+    }
+}
+
+window.resetPrivateHoldings = function() {
+    privateHoldingsState.version++;
+    for (const group of Object.keys(chartGroups)) prepareCards(group, null);
+    for (const id of ['private-freshness', 'private-performance-note', 'private-gainers-note', 'private-drivers-note']) privateSet(id, '');
+};
+
+function cardError(group, note, message, retry) {
+    if (displayed[group]) {
+        message += ' Showing the last successful result.';
+    } else {
+        for (const id of chartGroups[group]) privateEmptyChart(id, 'Unavailable');
+        if (group === 'snapshot') {
+            document.querySelectorAll('.private-metrics strong').forEach(node => node.textContent = 'Unavailable');
+            document.getElementById('private-holdings-rows').innerHTML = '<tr><td colspan="11">Holdings unavailable.</td></tr>';
+        }
+        if (group === 'performance') privateSet('private-performance-return', '—');
+    }
+    retryMessage(document.getElementById(note), message, retry);
+}
 function privateSelectButtons(selector,value){document.querySelectorAll(selector).forEach(b=>{const choice=b.dataset.privateAccount??b.dataset.privateCurrency??b.dataset.privateEtfs;const active=choice===value;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});}
 function privateBuildPeriods(container,choices,key,callback){
     const el=document.getElementById(container);el.replaceChildren();
-    choices.forEach(p=>{const b=document.createElement('button');b.type='button';b.textContent=p==='ALL'?'All':p;
+    choices.forEach(p=>{const b=document.createElement('button');b.type='button';b.textContent=p==='SINCE2026'?'Since Jan 2026':p==='ALL'?'All':p;
         b.classList.toggle('active',p===privateHoldingsState[key]); b.setAttribute('aria-pressed',String(p===privateHoldingsState[key]));
         b.addEventListener('click',()=>{privateHoldingsState[key]=p;privateBuildPeriods(container,choices,key,callback);callback();});el.append(b);});
 }
@@ -92,32 +143,40 @@ function privateRenderSnapshot(s){
     privateDoughnut('private-holdings-chart',active.map(h=>h.ticker),active.map(h=>h.market_value),active.map(h=>h.market_value));
     privateDoughnut('private-sector-chart',(s.sectors||[]).map(h=>h.sector),(s.sectors||[]).map(h=>h.market_value),(s.sectors||[]).map(h=>h.market_value));
 }
-async function privateLoadSnapshot(version){
-    try{
-        const s=await api('/api/private/holdings/snapshot'+privateQuery(privateHoldingsState.period));
-        if(version!==privateHoldingsState.version)return;
-        privateRenderSnapshot(s);
-    }catch(error){if(version!==privateHoldingsState.version)return;
-        privateSet('private-freshness','Private holdings unavailable: '+error.message);
-        document.getElementById('private-holdings-rows').innerHTML='<tr><td colspan="11">Could not fetch current account positions or prices. Try Refresh holdings.</td></tr>';
-        for(const id of ['private-market-value','private-cost-basis','private-unrealized','private-total-pl'])privateSet(id,'—');
-        privateRenderRealized();
-        privateSet('private-total-pl-note','Realized + unrealized');
-        for(const id of ['private-holdings-chart','private-sector-chart'])privateEmptyChart(id);
+async function privateLoadSnapshot(version) {
+    const current = () => version === privateHoldingsState.version;
+    const key = privateQuery('');
+    prepareCards('snapshot', key);
+    privateSet('private-freshness', 'Refreshing holdings…');
+    try {
+        const snapshot = await dashboardRead('/api/private/holdings/snapshot' + privateQuery(privateHoldingsState.period), current);
+        if (!current()) return;
+        privateRenderSnapshot(snapshot);
+        displayed.snapshot = key;
+    } catch (error) {
+        if (!current()) return;
+        cardError('snapshot', 'private-freshness', 'Could not load holdings. ' + error.message,
+            () => privateLoadSnapshot(version));
     }
 }
 async function privateLoadPerformance(version, background=false){
     const requestId = ++privatePerformanceRequest;
     const {period}=privateHoldingsState;
+    const current = () => version === privateHoldingsState.version && requestId === privatePerformanceRequest;
+    const key = privateQuery(period);
+    prepareCards('performance', key);
     const intraday=period==='1D';
     if(!background) privateSet('private-performance-note',intraday?'Loading five-minute quotes…':'Loading historical performance…');
     try{
         const endpoint=intraday?'intraday':'analytics';
-        const result=await api('/api/private/holdings/'+endpoint+privateQuery(period));
-        if(version!==privateHoldingsState.version||period!==privateHoldingsState.period||requestId!==privatePerformanceRequest)return;
+        const result=await dashboardRead('/api/private/holdings/' + endpoint + key, current);
+        if (!current()) return;
         const spy=new Map((result.spy||[]).map(p=>[p.date,Number(p.value)]));
         const aligned=(result.performance||[]).filter(p=>spy.has(p.date));
-        if(aligned.length<2){privateEmptyChart('private-performance-chart');
+        if(aligned.length<2){
+            delete displayed.performance;
+            document.getElementById('private-cagr').hidden = true;
+            privateEmptyChart('private-performance-chart');
             privateSet('private-performance-return','—');privateSet('private-spy-difference','—');
             privateSet('private-performance-baseline',intraday?'Waiting for two matched bars':'Not enough verified history for this period');
             privateSet('private-performance-note',result.performance_note||'Historical reconstruction is unavailable for this selection.');return;}
@@ -125,6 +184,7 @@ async function privateLoadPerformance(version, background=false){
         privateSet('private-performance-return',privatePercent(value));privateColor(document.getElementById('private-performance-return'),value);
         privateSet('private-spy-difference',(value-benchmark>=0?'+':'')+privateNum(value-benchmark)+' pp');
         privateColor(document.getElementById('private-spy-difference'),value-benchmark);
+        renderCagr(document.getElementById('private-cagr'), period, aligned);
         const clock=stamp=>new Date(stamp).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
         const localDate=new Date(aligned[0].date).toLocaleDateString();
         privateSet('private-performance-baseline',intraday
@@ -138,30 +198,31 @@ async function privateLoadPerformance(version, background=false){
                 tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${privatePercent(c.parsed.y)}`}}},
                 scales:{x:{grid:{display:false},ticks:{color:'#92929f',maxTicksLimit:6,maxRotation:0}},
                     y:{position:'right',grid:{color:'#ffffff16'},ticks:{color:'#92929f',callback:n=>n+'%'}}}});
+        displayed.performance = key;
         const freshness=intraday && result.oldest_quote_at
             ? ' Oldest quote in latest point: '+clock(result.oldest_quote_at)+'. Refreshes every 5 minutes while visible.'
             : '';
         privateSet('private-performance-note',(result.performance_note||'')+freshness);
-    }catch(error){if(version!==privateHoldingsState.version||requestId!==privatePerformanceRequest)return;
-        if(!background){
-            privateEmptyChart('private-performance-chart');
-            privateSet('private-performance-return','—');
-            privateSet('private-spy-difference','—');
-        }
-        privateSet('private-performance-note',(intraday?'Intraday refresh unavailable: ':'Historical analytics unavailable: ')+error.message);
+    } catch (error) {
+        if (!current()) return;
+        cardError('performance', 'private-performance-note', 'Could not load performance. ' + error.message,
+            () => privateLoadPerformance(version));
     }
 }
 async function privateLoadGainers(version){
     const requestId = ++privateGainersRequest;
     const period=privateHoldingsState.gainersPeriod;
     privateSet('private-gainers-note','Loading price returns…');
-    privateEmptyChart('private-drivers-chart');
-    privateSet('private-drivers-note','Loading portfolio contributions…');
+    const current = () => version === privateHoldingsState.version && requestId === privateGainersRequest;
+    const key = privateQuery(period);
+    prepareCards('gainers', key);
+    if (!displayed.gainers) privateSet('private-drivers-note','Loading portfolio contributions…');
     try{
-        const data=await api('/api/private/holdings/analytics'+privateQuery(period));
-        if(version!==privateHoldingsState.version||period!==privateHoldingsState.gainersPeriod||requestId!==privateGainersRequest)return;
+        const data=await dashboardRead('/api/private/holdings/analytics' + key, current);
+        if (!current()) return;
         PerformanceDrivers.render(data,{chartId:'private-drivers-chart',noteId:'private-drivers-note',draw:privateChart,clear:privateEmptyChart,period});
         const all=[...(data.gainers||[])].sort((a,b)=>b.return_pct-a.return_pct);
+        displayed.gainers = key;
         if(!all.length){privateEmptyChart('private-gainers-chart');privateSet('private-gainers-note','No price history available for this period.');return;}
         const top=all.slice(0,5),bottom=all.slice(-5).filter(h=>!top.some(t=>t.ticker===h.ticker));
         const shown=[...top,...bottom];
@@ -171,9 +232,12 @@ async function privateLoadGainers(version){
         {indexAxis:'y',plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>privatePercent(c.parsed.x)}}},
             scales:{x:{grid:{color:'#ffffff14'},ticks:{color:'#aaa',callback:x=>x+'%'}},y:{grid:{display:false},ticks:{color:'#aaa'}}}});
         privateSet('private-gainers-note',`Individual stock price returns (${period}); independent of the portfolio chart period.`);
-    }catch(error){if(version!==privateHoldingsState.version||requestId!==privateGainersRequest)return;
-        privateEmptyChart('private-gainers-chart');privateSet('private-gainers-note','Gainers unavailable: '+error.message);
-        privateEmptyChart('private-drivers-chart');privateSet('private-drivers-note','Portfolio contributions unavailable. Refresh to retry.');}
+    } catch (error) {
+        if (!current()) return;
+        if (!displayed.gainers) privateSet('private-drivers-note', 'Contribution data unavailable.');
+        cardError('gainers', 'private-gainers-note', 'Could not load gainers and contributions. ' + error.message,
+            () => privateLoadGainers(version));
+    }
 }
 window.loadPrivateHoldings=async function(){
     const version=++privateHoldingsState.version;
@@ -195,7 +259,7 @@ for(const b of document.querySelectorAll('[data-private-currency]'))b.addEventLi
 for(const b of document.querySelectorAll('[data-private-etfs]'))b.addEventListener('click',()=>{
     privateHoldingsState.etfs=b.dataset.privateEtfs;privateSelectButtons('[data-private-etfs]',privateHoldingsState.etfs);privateUpdateAll();
 });
-privateBuildPeriods('private-performance-periods',['1D','1W','1M','3M','6M','YTD','1Y','3Y','ALL'],'period',()=>{
+privateBuildPeriods('private-performance-periods',['1D','1W','1M','3M','6M','YTD','1Y','3Y','SINCE2026','ALL'],'period',()=>{
     const version=privateHoldingsState.version;
     // Retain existing snapshot; only update its associated performance curve.
     privateLoadPerformance(version).catch(e=>toast(e.message,'error'));
