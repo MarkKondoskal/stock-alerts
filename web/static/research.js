@@ -26,7 +26,10 @@
         const response=await fetch('/api/public/research');const data=await response.json();
         if(!response.ok)throw Error(data.error||'Could not load research');state.articles=data.articles;
       }
-      draw(scope);status.textContent=scope==='private'?'Only articles marked Public appear on the public dashboard. Notes remain private.':'';
+      draw(scope);
+      status.textContent = scope === 'private'
+        ? 'Only articles marked Public appear on the public dashboard. Notes remain private.'
+        : root.publicUpdatedStamp(state.articles.map(article => article.published_at));
     }catch(error){status.className='research-status research-error';status.textContent=error.message}
   }
   function edit(id){
