@@ -8,7 +8,7 @@ function dashboard() {
   const nodes = new Map();
   function node(id) {
     if (!nodes.has(id)) nodes.set(id, {hidden: false, dataset: {}, listeners: {},
-      classList: {toggle() {}}, setAttribute() {}, removeAttribute() {}, replaceChildren() {}, appendChild() {},
+      classList: {toggle() {}}, setAttribute() {}, replaceChildren() {}, appendChild() {},
       addEventListener(name, callback) {(this.listeners[name] ||= []).push(callback);}});
     return nodes.get(id);
   }
@@ -21,7 +21,7 @@ function dashboard() {
     fetch(url) {return new Promise(resolve => requests.push({url, resolve}));}
   });
   context.window = context;
-  for (const file of ['holdings_risk.js', 'drivers_ui.js', 'public.js']) {
+  for (const file of ['holdings_risk.js', 'public.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/static', file), 'utf8'), context);
   }
   return {context, requests, timers, node};

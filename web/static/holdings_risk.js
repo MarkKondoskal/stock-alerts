@@ -1,12 +1,12 @@
 const HoldingsRisk = (() => {
-    function drawdowns(values) {
-        let peak = 0;
-        return values.map(value => {
-            if (!Number.isFinite(value) || value < -100) return null;
+    function maxDrawdown(values) {
+        let peak = 0, worst = 0;
+        for (const value of values) {
             const level = 100 + value;
             peak = Math.max(peak, level);
-            return peak > 0 ? 100 * (level / peak - 1) : null;
-        });
+            worst = Math.min(worst, 100 * (level / peak - 1));
+        }
+        return worst;
     }
 
     function dailyReturns(values) {
@@ -34,7 +34,7 @@ const HoldingsRisk = (() => {
         return {
             volatility: 100 * deviation * Math.sqrt(252),
             sharpe: deviation > Number.EPSILON ? average / deviation * Math.sqrt(252) : null,
-            maxDrawdown: Math.min(...drawdowns(portfolio)),
+            maxDrawdown: maxDrawdown(portfolio),
             beta: spySquares > Number.EPSILON ? cross / spySquares : null
         };
     }
@@ -54,61 +54,9 @@ const HoldingsRisk = (() => {
         }
     }
 
-    function clear() {
-        showMetrics(null);
-        const controls = document.getElementById('performance-views');
-        controls.hidden = true;
-        controls.onclick = null;
-        document.getElementById('drawdown-legend').replaceChildren();
-        document.querySelector('.performance-bottom')?.removeAttribute('hidden');
+    function render(aligned, spy) {
+        showMetrics(metrics(aligned.map(p => p.value), aligned.map(p => spy.get(p.date))));
     }
 
-    function attach(chart, dates, intraday = false) {
-        const controls = document.getElementById('performance-views');
-        const legend = document.getElementById('drawdown-legend');
-        const original = chart.data.datasets;
-        const [portfolio, spy] = original.map(series => series.data);
-        showMetrics(intraday ? null : metrics(portfolio, spy));
-
-        const declines = original.map(series => ({
-            ...series, data: drawdowns(series.data), tension: 0, fill: false
-        }));
-        const legendVisible = chart.options.plugins.legend.display;
-        const tooltip = chart.options.plugins.tooltip.callbacks;
-        const originalTitle = tooltip.title;
-        chart.canvas.dataset.returnLabel ??= chart.canvas.getAttribute('aria-label');
-        legend.replaceChildren();
-        for (const series of declines) {
-            const line = document.createElement('span');
-            line.style.setProperty('--series', series.borderColor);
-            const valid = series.data.filter(Number.isFinite);
-            const worst = valid.length ? Math.min(...valid) : null;
-            line.textContent = `${series.label.split(' · ')[0]} · Now ${format(series.data.at(-1), true)} · Max ${format(worst, true)}`;
-            legend.append(line);
-        }
-
-        function select(view) {
-            const drawdown = view === 'drawdown';
-            controls.dataset.view = view;
-            for (const button of controls.querySelectorAll('button')) {
-                button.setAttribute('aria-pressed', String(button.dataset.view === view));
-            }
-            legend.hidden = !drawdown;
-            const returnLegend = document.querySelector('.performance-bottom');
-            if (returnLegend) returnLegend.hidden = drawdown;
-            chart.data.datasets = drawdown ? declines : original;
-            chart.options.plugins.legend.display = drawdown ? false : legendVisible;
-            chart.options.plugins.tooltip.callbacks.title = drawdown ? items => dates[items[0].dataIndex] : originalTitle;
-            chart.canvas.setAttribute('aria-label', drawdown ? 'Portfolio and SPY drawdown from peak' : chart.canvas.dataset.returnLabel);
-            chart.update('none');
-        }
-
-        controls.hidden = false;
-        controls.onclick = event => {
-            if (event.target.dataset.view) select(event.target.dataset.view);
-        };
-        if (controls.dataset.view === 'drawdown') select('drawdown');
-    }
-
-    return {drawdowns, metrics, attach, clear};
+    return {metrics, render, clear: () => showMetrics(null)};
 })();
