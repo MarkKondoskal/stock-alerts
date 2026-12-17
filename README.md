@@ -4,6 +4,20 @@ StockAlerts is a portfolio dashboard and market monitoring tool I built to under
 
 **[Open the public demo](https://stock-alerts-9w0q.onrender.com/public)** · [Maintainer guide](docs/maintainer-guide.md) · **[Research Substack](https://substack.com/@markkondoskal)**
 
+## Screenshots
+
+![Holdings: portfolio vs SPY since Jan 2026](docs/screenshots/holdings.png)
+
+*Holdings: portfolio return against SPY on matched dates, with freshness stamps.*
+
+![Watchlist: prices, valuation and targets](docs/screenshots/watchlist.png)
+
+*Watchlist: latest prices and valuation multiples against my targets.*
+
+![Sentiment: VIX and Fear and Greed](docs/screenshots/sentiment.png)
+
+*Sentiment: VIX, CNN Fear & Greed and economic reports.*
+
 ## Explore the demo
 
 The public dashboard is read-only and opens without an account. Use the five tabs to explore the portfolio, watchlist, and market context.
