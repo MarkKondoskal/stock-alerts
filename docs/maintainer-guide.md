@@ -17,7 +17,7 @@ alerts/
 portfolio/
   merrill_portfolio.json
   nordnet_portfolio.json
-  marks_portfolio.json            # Legacy portfolio/earnings workflows
+  marks_portfolio.json            # Legacy Marks Portfolio Manager
   calculations/
   performance/                   # Generated histories, summaries, attribution CSVs
   dashboard_snapshot.json        # Generated private dashboard bundle
@@ -109,7 +109,7 @@ Application definitions are in [`.github/workflows/`](../.github/workflows/). Sc
 | Stock & Sentiment Alert Pipeline | Every 15 minutes, 07:00–21:59 UTC, Monday–Friday; manual | Scan targets, preserve attempt history, publish target changes, run sentiment checks |
 | Prepare dashboard snapshots | Hourly at minute 7, 07:00–23:00 UTC, Monday–Friday, plus manual runs and weekday recovery | Prepare dashboard and watchlist market data |
 | Watchlist Manager | Manual | Add/remove/list targets or post Discord status |
-| Portfolio Earnings Report | Hourly; manual | Report available portfolio earnings using legacy portfolio records |
+| Portfolio Earnings Report | Hourly; manual | Report earnings for current Merrill/Nordnet holdings; fails if none are found |
 | US Economic Data Monitor | Hourly, Monday–Friday; manual | Check economic readings and FOMC information |
 | US Market Open Heartbeat | Weekdays at 09:30 America/New_York; manual | Send a Discord heartbeat; not an exchange-holiday calendar |
 | Marks Portfolio Manager | Manual | Maintain the separate legacy portfolio model |
@@ -148,7 +148,7 @@ python alerts/watchlist_manager.py ADD MA 35 FxPE TRIM
 python alerts/watchlist_manager.py REMOVE MA 25 FxPE BUY
 ```
 
-`STATUS` sends a real Discord message and requires a webhook. Local scanner runs require a stock webhook; set `STOCKALERTS_ALERT_HISTORY_FILE` to a private path if you also want local attempt recording. Legacy portfolio scripts use `LEGACY_PORTFOLIO_FILE` for their private data path.
+`STATUS` sends a real Discord message and requires a webhook. Local scanner runs require a stock webhook; set `STOCKALERTS_ALERT_HISTORY_FILE` to a private path if you also want local attempt recording. The legacy portfolio manager uses `LEGACY_PORTFOLIO_FILE`; the earnings report uses `STOCKALERTS_ACCOUNT_DIR`, the private `portfolio` folder.
 
 ## How alerts work
 

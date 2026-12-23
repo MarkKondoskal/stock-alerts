@@ -3,7 +3,7 @@ import os
 import sys
 import json
 import math
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 import traceback
 
 # Force unbuffered output
@@ -24,12 +24,16 @@ except ImportError as e:
 
 WEBHOOK_URL = os.environ.get("DISCORD_PORTFOLIO_WEBHOOK")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-PORTFOLIO_FILE = os.getenv("LEGACY_PORTFOLIO_FILE")
+ACCOUNT_DIR = os.getenv("STOCKALERTS_ACCOUNT_DIR")
+ACCOUNT_FILES = ("merrill_portfolio.json", "nordnet_portfolio.json")
+# One report per company: use the US listing for Novo and one Alphabet share class.
+EARNINGS_TICKERS = {"NOVO-B.CO": "NVO", "GOOG": "GOOGL"}
+ETF_TICKERS = {"VOO", "IWM"}
 # Remembers which earnings were already posted so the hourly schedule doesn't repeat them.
 STATE_FILE = os.path.join(BASE_DIR, "earnings_state.json")
 
 print(f"DEBUG: WEBHOOK_URL set? {bool(WEBHOOK_URL)}", flush=True)
-print(f"DEBUG: PORTFOLIO_FILE = {PORTFOLIO_FILE}", flush=True)
+print(f"DEBUG: ACCOUNT_DIR = {ACCOUNT_DIR}", flush=True)
 
 # -----------------------------------------------------------------------------
 # Helpers
@@ -66,20 +70,30 @@ def safe_float(value, default=None):
         return default
 
 def load_portfolio():
-    if not PORTFOLIO_FILE:
-        raise RuntimeError("Set LEGACY_PORTFOLIO_FILE to the private portfolio file.")
-    with open(PORTFOLIO_FILE, encoding="utf-8") as f:
-        data = json.load(f)
-    if not isinstance(data, dict):
-        raise ValueError("The legacy portfolio must be a JSON object.")
+    """Return the companies currently held across both account files.
 
-    return {}
+    Missing files or zero holdings raise, so the workflow turns red instead of
+    quietly reporting nothing.
+    """
+    if not ACCOUNT_DIR:
+        raise RuntimeError("Set STOCKALERTS_ACCOUNT_DIR to the private portfolio folder.")
+    tickers = set()
+    for name in ACCOUNT_FILES:
+        with open(os.path.join(ACCOUNT_DIR, name), encoding="utf-8") as f:
+            document = json.load(f)
+        for position in document["positions"]:
+            ticker = str(position.get("ticker", "")).strip().upper()
+            quantity = safe_float(position.get("quantity"), 0)
+            if ticker and quantity > 0 and ticker not in ETF_TICKERS:
+                tickers.add(EARNINGS_TICKERS.get(ticker, ticker))
+    if not tickers:
+        raise ValueError("No current holdings found in the account files.")
+    return sorted(tickers)
 
-    return {
-        ticker: value
-        for ticker, value in data.items()
-        if ticker != "closed_positions"
-    }
+
+def reported_recently(earnings_date, today):
+    """Include yesterday: results after the US close can appear after midnight UTC."""
+    return today - timedelta(days=1) <= earnings_date <= today
 
 def normalize_date(value):
     try:
@@ -364,14 +378,7 @@ def main():
     print("=" * 60, flush=True)
 
     portfolio = load_portfolio()
-    print(f"DEBUG: portfolio loaded, keys: {list(portfolio.keys())}", flush=True)
-
-    if not portfolio:
-        print("❌ No portfolio data found.", flush=True)
-        return
-
     print(f"📊 Portfolio contains {len(portfolio)} holdings.", flush=True)
-    print(f"📁 Portfolio file: {PORTFOLIO_FILE}", flush=True)
 
     report_mode = os.environ.get("REPORT_MODE", "all").lower()
     print(f"📋 Report mode: {report_mode}", flush=True)
@@ -385,7 +392,7 @@ def main():
 
     # --- Process portfolio ---
     print("\n--- PROCESSING PORTFOLIO ---", flush=True)
-    for ticker in portfolio.keys():
+    for ticker in portfolio:
         print(f"\n🔍 Checking {ticker}...", flush=True)
         data = get_earnings_data(ticker)
         if data is None:
@@ -396,13 +403,13 @@ def main():
 
         if report_mode == "today":
             earnings_date = data.get("earnings_date")
-            if earnings_date != today:
-                print(f"⏭️ {ticker}: did not report today → skipping", flush=True)
+            if not reported_recently(earnings_date, today):
+                print(f"⏭️ {ticker}: no report today or yesterday → skipping", flush=True)
                 continue
             if posted_state.get(ticker) == str(earnings_date):
-                print(f"⏭️ {ticker}: today's earnings already posted → skipping", flush=True)
+                print(f"⏭️ {ticker}: these earnings already posted → skipping", flush=True)
                 continue
-            print(f"🚨 {ticker}: REPORTED TODAY → adding to report", flush=True)
+            print(f"🚨 {ticker}: REPORTED → adding to report", flush=True)
         else:
             print(f"📈 {ticker}: adding to manual ALL report", flush=True)
 
@@ -416,7 +423,7 @@ def main():
     if not reports:
         print("❌ No companies matched the report criteria.", flush=True)
         if report_mode == "today":
-            print("This is normal if none of your holdings reported today.", flush=True)
+            print("This is normal if none of your holdings reported today or yesterday.", flush=True)
         return
 
     # Send reports
