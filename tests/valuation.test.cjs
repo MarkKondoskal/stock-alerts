@@ -12,3 +12,9 @@ test('matches the worked example', () => {
 test('losses are rejected', () => {
   assert.equal(valid({price: 10, eps: -1, growth: 5, multiple: 20, required: 10}), false);
 });
+
+test('EPS growth needs profits at both ends', () => {
+  const {epsGrowth} = require('../web/static/valuation.js');
+  assert.equal(epsGrowth([{end: '2023-12-31', eps: 4}, {end: '2025-12-31', eps: 9}]).toFixed(0), '50');
+  assert.equal(epsGrowth([{end: '2023-12-31', eps: -1}, {end: '2025-12-31', eps: 9}]), null);
+});

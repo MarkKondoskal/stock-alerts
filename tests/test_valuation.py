@@ -24,7 +24,8 @@ class ValuationTests(unittest.TestCase):
         for patcher in (patch.dict(os.environ, ENV),
                         patch.object(dashboard, 'get_file', lambda path, data=False: (__import__('copy').deepcopy(self.files[path]), 'a' * 40)),
                         patch.object(dashboard, 'put_file', lambda path, content, message, sha, data=False: self.files.__setitem__(path, content)),
-                        patch.object(valuation, 'fetch_info', lambda symbol: INFO)):
+                        patch.object(valuation, 'fetch_info', lambda symbol: INFO),
+                        patch.object(valuation, 'fetch_history', lambda symbol: [('2025-12-31', 8.0, 200.0), ('2024-12-31', float('nan'), 1.0), ('2023-12-31', 5.0, 100.0)])):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -32,6 +33,20 @@ class ValuationTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/public/valuation/GOOG').status_code, 403)
         with patch.dict(os.environ, {'VALUATION_PUBLIC_LOOKUP': '1'}):
             self.assertEqual(self.client.get('/api/public/valuation/GOOG').get_json()['eps'], 8.13)
+
+    def test_history_is_oldest_first_and_skips_gaps(self):
+        history = self.client.get('/api/private/valuation/GOOG', headers=AUTH).get_json()['history']
+        self.assertEqual(history, [{'end': '2023-12-31', 'eps': 5.0, 'pe': 20.0}, {'end': '2025-12-31', 'eps': 8.0, 'pe': 25.0}])
+
+    def test_quote_survives_missing_history(self):
+        with patch.object(valuation, 'fetch_history', side_effect=RuntimeError('offline')):
+            body = self.client.get('/api/private/valuation/GOOG', headers=AUTH).get_json()
+        self.assertEqual((body['eps'], body['history']), (8.13, []))
+
+    def test_warnings(self):
+        self.assertEqual(valuation.history_rows([('2025-12-31', 2, 40)], False)[0]['pe'], None)
+        self.assertTrue(valuation.pe_mismatch(100, 5, 30))
+        self.assertFalse(valuation.pe_mismatch(100, 5, 20.4))
 
     def test_private_routes_need_the_password(self):
         self.assertEqual(self.client.get('/api/private/valuation/GOOG').status_code, 401)

@@ -43,6 +43,38 @@ def fetch_info(symbol):
     return yfinance.Ticker(symbol).info
 
 
+def fetch_history(symbol):
+    """Annual diluted EPS and the month-end close at each fiscal year end."""
+    import yfinance
+    company = yfinance.Ticker(symbol)
+    statement = company.income_stmt
+    if statement is None or 'Diluted EPS' not in statement.index:
+        return []
+    bars = company.history(period='6y', interval='1mo', auto_adjust=False)
+    closes = {(day.year, day.month): value for day, value in bars['Close'].items()} if len(bars) else {}
+    return [(day.date().isoformat(), eps, closes.get((day.year, day.month)))
+            for day, eps in statement.loc['Diluted EPS'].items()]
+
+
+def history_rows(raw, comparable):
+    """Oldest first. P/E only where price and EPS share a currency."""
+    rows = []
+    for end, eps, close in sorted(raw, key=lambda item: item[0]):
+        eps, close = finite(eps), finite(close)
+        if eps is None:
+            continue
+        pe = round(close / eps, 1) if comparable and close and close > 0 and eps > 0 else None
+        rows.append({'end': end, 'eps': round(eps, 2), 'pe': pe})
+    return rows
+
+
+def pe_mismatch(price, eps, reported_pe):
+    """True when price / EPS disagrees with the provider's own trailing P/E."""
+    if not eps or eps <= 0 or not reported_pe or reported_pe <= 0:
+        return False
+    return abs(price / eps / reported_pe - 1) > 0.05
+
+
 def project(info, symbol):
     price = finite(info.get('currentPrice')) or finite(info.get('regularMarketPrice'))
     if not price or price <= 0:
@@ -53,6 +85,7 @@ def project(info, symbol):
             'currency': currency, 'price': price, 'eps': finite(info.get('trailingEps')),
             'pe': finite(info.get('trailingPE')), 'forward_pe': finite(info.get('forwardPE')),
             'currency_warning': reported != currency,
+            'pe_warning': pe_mismatch(price, finite(info.get('trailingEps')), finite(info.get('trailingPE'))),
             'fetched_at': datetime.now(timezone.utc).isoformat()}
 
 
@@ -72,6 +105,11 @@ def lookup(symbol, client):
         result = project(fetch_info(symbol), symbol)
     except Exception:  # yfinance raises many unrelated types
         result = None
+    if result:
+        try:  # History is extra; a quote is still useful without it.
+            result['history'] = history_rows(fetch_history(symbol), not result['currency_warning'])
+        except Exception:
+            result['history'] = []
     with _lock:
         if len(_cache) >= CACHE_SIZE:
             _cache.clear()

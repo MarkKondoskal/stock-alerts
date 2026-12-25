@@ -13,3 +13,6 @@
 .valuation-hit{color:#34d399}.valuation-miss{color:#fb7185}.valuation-now{outline:2px solid #6366f1;outline-offset:-2px}
 .valuation-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .valuation-shell li{font-size:12px;margin-bottom:8px;overflow-wrap:anywhere}.valuation-shell .valuation-link{padding:2px 8px}
+.valuation-shell svg{width:100%;height:auto;margin-top:12px}.valuation-shell svg text{fill:#999;font-size:11px}
+.valuation-axis{stroke:#29292f}.valuation-line{fill:none;stroke:#6366f1;stroke-width:2.5}.valuation-dot{fill:#6366f1}
+.valuation-shell a{color:#a5b4fc;font-size:12px}
