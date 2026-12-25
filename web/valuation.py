@@ -130,7 +130,7 @@ def project(info, symbol):
     return {'ticker': symbol, 'name': str(info.get('longName') or info.get('shortName') or symbol),
             'currency': currency, 'price': price, 'eps': finite(info.get('trailingEps')),
             'pe': finite(info.get('trailingPE')), 'forward_pe': finite(info.get('forwardPE')),
-            'currency_warning': reported != currency,
+            'currency_warning': reported != currency, 'reports_in': reported,
             'pe_warning': pe_mismatch(price, finite(info.get('trailingEps')), finite(info.get('trailingPE'))),
             'fetched_at': datetime.now(timezone.utc).isoformat()}
 

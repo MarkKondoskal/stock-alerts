@@ -262,10 +262,11 @@
       const rows = data.history || [], warnings = [];
       const facts = [`P/E now ${data.pe ? round(data.pe) : '—'}`];
       if (data.forward_pe) facts.push(`forward P/E ${round(data.forward_pe)}`);
-      const strange = unusualEps(data.eps, rows);
+      // History in another currency must not be compared with, or used as, EPS.
+      const same = !data.currency_warning, strange = same && unusualEps(data.eps, rows);
       if (strange) warnings.push(`EPS over the last 12 months (${round(data.eps, 2)}) is far above the company's earlier years. Check for one-off gains or a cycle peak before you grow it for five years.`);
       if (!(data.eps > 0)) warnings.push('No trailing profit, so this method does not fit as it is.');
-      if (data.currency_warning) warnings.push('It reports in another currency than it trades in. Check that the EPS matches the share price currency.');
+      if (data.currency_warning) warnings.push(`It trades in ${data.currency} but reports in ${data.reports_in}. Check that the EPS is in ${data.currency}. The history below is in ${data.reports_in}.`);
       if (data.pe_warning) warnings.push("Price divided by EPS does not match the provider's own P/E. Check the EPS.");
       if (data.split_warning) warnings.push('The shares were split in this period, so check that older EPS is adjusted for it.');
       if (data.snapshot) warnings.push('Live lookup failed. These are the saved watchlist numbers, with EPS worked out from price and P/E.');
@@ -278,8 +279,8 @@
       const hint = (key, label, value) => hints[key].append(button(`${label}: ${value}`, () => { set(key, value); draw(); }, 'valuation-chip'));
       if (data.eps > 0) hint('eps', 'Last 12 months', data.eps);
       const profits = rows.filter(r => r.eps > 0);
-      if (rows.length && rows[rows.length - 1].eps > 0) hint('eps', 'Last full year', rows[rows.length - 1].eps);
-      if (rows.length >= 3 && profits.length === rows.length) hint('eps', `${rows.length}-year average`, round(rows.reduce((sum, r) => sum + r.eps, 0) / rows.length, 2));
+      if (same && rows.length && rows[rows.length - 1].eps > 0) hint('eps', 'Last full year', rows[rows.length - 1].eps);
+      if (same && rows.length >= 3 && profits.length === rows.length) hint('eps', `${rows.length}-year average`, round(rows.reduce((sum, r) => sum + r.eps, 0) / rows.length, 2));
       const growth = epsGrowth(rows), multiples = rows.map(r => r.pe).filter(n => n > 0);
       if (growth !== null) hint('growth', `${rows[0].end.slice(0, 4)} to ${rows[rows.length - 1].end.slice(0, 4)}`, round(growth));
       if (multiples.length >= 2) hint('multiple', 'Past middle', round(median(multiples)));
@@ -290,7 +291,7 @@
       past.append(muted([growth === null ? 'EPS growth is not meaningful here, because of losses or too little history.' : `EPS grew ${round(growth)}% a year.`,
         multiples.length ? `P/E at year ends was ${Math.min(...multiples)} to ${Math.max(...multiples)}.` : ''].join(' ')));
       const bars = [...rows.map(r => ({label: r.end.slice(0, 7), eps: r.eps, pe: r.pe}))];
-      if (Number.isFinite(data.eps)) bars.push({label: 'Last 12m', eps: round(data.eps, 2), pe: data.pe && round(data.pe), latest: true});
+      if (same && Number.isFinite(data.eps)) bars.push({label: 'Last 12m', eps: round(data.eps, 2), pe: data.pe && round(data.pe), latest: true});
       const drawing = svg('EPS by year: ' + bars.map(b => `${b.label} ${b.eps}`).join(', '), 190);
       const high = Math.max(0, ...bars.map(b => b.eps)), low = Math.min(0, ...bars.map(b => b.eps));
       const y = value => 22 + (high - value) / ((high - low) || 1) * 118, width = 440 / bars.length;
