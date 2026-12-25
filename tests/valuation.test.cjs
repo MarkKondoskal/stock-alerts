@@ -25,6 +25,8 @@ test('trailing EPS far above every full year is flagged', () => {
   assert.equal(unusualEps(19.12, alphabet), true);
   assert.equal(unusualEps(11.5, alphabet), false);
   assert.equal(unusualEps(5, []), false);
+  const micron = [-5.34, 0.7, 7.59, 74.33].map(eps => ({eps}));
+  assert.equal(unusualEps(75, micron), true);
   assert.equal(median([30, 10, 20, 24]), 22);
   assert.equal(checkLink('GOOG'), 'https://stockanalysis.com/stocks/goog/financials/');
   assert.equal(checkLink('NOVO-B.CO'), 'https://stockanalysis.com/quote/cph/NOVO.B/financials/');

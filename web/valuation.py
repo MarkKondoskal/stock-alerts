@@ -45,25 +45,61 @@ def fetch_info(symbol):
     return yfinance.Ticker(symbol).info
 
 
+def estimated_eps(income, shares, splits):
+    """EPS by year from net income and the average share count.
+
+    income and shares map a year-end date to a number; splits is [(date, ratio)].
+    A count from before a split is restated only when that brings it closer to
+    the following year, because providers differ on whether they restate it.
+    """
+    counts, later = {}, None
+    for day in sorted(shares, reverse=True):
+        count = finite(shares[day])
+        if not count or count <= 0:
+            continue
+        if later:
+            ratio = math.prod(r for split, r in splits if split > day)
+            if ratio > 0 and abs(math.log(count * ratio / later)) < abs(math.log(count / later)):
+                count *= ratio
+        counts[day] = later = count
+    days, result = sorted(counts), {}
+    for day in sorted(income):
+        profit = finite(income[day])
+        if profit is None or day not in counts:
+            continue
+        position = days.index(day)
+        nearby = days[max(0, position - 1):position + 1]
+        result[day] = profit / (sum(counts[d] for d in nearby) / len(nearby))
+    return result
+
+
 def fetch_history(symbol):
-    """([(year end, diluted EPS, month-end close)], whether shares split in the period)."""
+    """([(year end, EPS, month-end close)], shares were split, EPS is estimated)."""
     import yfinance
     company = yfinance.Ticker(symbol)
     statement = company.income_stmt
-    if statement is None or 'Diluted EPS' not in statement.index:
-        return [], False
+    if statement is None or not len(statement.columns):
+        return [], False, False
+    first = min(statement.columns).date()
     try:  # EPS is still worth showing without year-end prices.
-        start = min(statement.columns).date().replace(day=1).isoformat()
-        bars = company.history(start=start, interval='1mo', auto_adjust=False)
+        bars = company.history(start=first.replace(day=1).isoformat(), interval='1mo', auto_adjust=False)
         closes = {(day.year, day.month): value for day, value in bars['Close'].items()}
+        splits = [(day.date(), float(value)) for day, value in bars['Stock Splits'].items() if value] \
+            if 'Stock Splits' in bars else []
     except Exception:
         logging.getLogger(__name__).exception('Price history failed for %s', symbol)
-        bars, closes = {}, {}
-    rows = [(day.date().isoformat(), eps, closes.get((day.year, day.month)))
-            for day, eps in statement.loc['Diluted EPS'].items()]
-    first = min((row[0] for row in rows), default='')
-    splits = bars['Stock Splits'] if 'Stock Splits' in bars else {}
-    return rows, any(value and day.date().isoformat() > first for day, value in splits.items())
+        closes, splits = {}, []
+    splits = [(day, ratio) for day, ratio in splits if day > first]
+
+    def row(frame, *names):
+        name = next((n for n in names if frame is not None and n in frame.index), None)
+        return {day.date(): value for day, value in frame.loc[name].items()} if name else {}
+    eps = {day: value for day, value in row(statement, 'Diluted EPS').items() if finite(value) is not None}
+    estimated = not eps
+    if estimated:
+        eps = estimated_eps(row(statement, 'Diluted NI Availto Com Stockholders', 'Net Income Common Stockholders'),
+                            row(company.balance_sheet, 'Ordinary Shares Number'), splits)
+    return [(day.isoformat(), value, closes.get((day.year, day.month))) for day, value in eps.items()], bool(splits), estimated
 
 
 def history_rows(raw, comparable):
@@ -118,8 +154,8 @@ def lookup(symbol, client=None):
         result = None
     if result:
         try:  # History is extra; a quote is still useful without it.
-            raw, split = fetch_history(symbol)
-            result.update(history=history_rows(raw, not result['currency_warning']), split_warning=split)
+            raw, split, estimated = fetch_history(symbol)
+            result.update(history=history_rows(raw, not result['currency_warning']), split_warning=split, estimated=estimated)
         except Exception:
             logging.getLogger(__name__).exception('EPS history failed for %s', symbol)
             result.update(history=[], split_warning=False)

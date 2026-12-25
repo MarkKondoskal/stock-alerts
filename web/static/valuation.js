@@ -22,11 +22,13 @@
     const sorted = [...values].sort((a, b) => a - b), mid = sorted.length >> 1;
     return sorted.length ? (sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2) : null;
   }
-  // Trailing EPS far above every full year often means one-off gains or a cycle peak.
-  const unusualEps = (eps, rows) => {
-    const best = Math.max(...rows.map(r => r.eps));
-    return rows.length > 0 && eps > 0 && best > 0 && eps > 1.4 * best;
-  };
+  // Earnings far above earlier years often mean one-off gains or a cycle peak.
+  function unusualEps(eps, rows) {
+    const years = rows.map(r => r.eps), latest = years[years.length - 1], best = Math.max(...years);
+    const before = Math.max(...years.slice(0, -1));
+    if (!years.length || !(eps > 0)) return false;
+    return (best > 0 && eps > 1.4 * best) || (years.length > 2 && latest > 0 && latest > 2 * Math.max(before, 0));
+  }
   function checkLink(ticker) {
     if (/^[A-Z]{1,5}$/.test(ticker)) return `https://stockanalysis.com/stocks/${ticker.toLowerCase()}/financials/`;
     const danish = /^([A-Z0-9-]+)\.CO$/.exec(ticker);
@@ -261,11 +263,11 @@
       const facts = [`P/E now ${data.pe ? round(data.pe) : '—'}`];
       if (data.forward_pe) facts.push(`forward P/E ${round(data.forward_pe)}`);
       const strange = unusualEps(data.eps, rows);
-      if (strange) warnings.push(`EPS over the last 12 months (${round(data.eps, 2)}) is far above any full year shown (best ${Math.max(...rows.map(r => r.eps))}). Check for one-off gains or a cycle peak before you grow it for five years.`);
+      if (strange) warnings.push(`EPS over the last 12 months (${round(data.eps, 2)}) is far above the company's earlier years. Check for one-off gains or a cycle peak before you grow it for five years.`);
       if (!(data.eps > 0)) warnings.push('No trailing profit, so this method does not fit as it is.');
       if (data.currency_warning) warnings.push('It reports in another currency than it trades in. Check that the EPS matches the share price currency.');
       if (data.pe_warning) warnings.push("Price divided by EPS does not match the provider's own P/E. Check the EPS.");
-      if (data.split_warning) warnings.push('The shares were split in this period, so older EPS and P/E may not be comparable.');
+      if (data.split_warning) warnings.push('The shares were split in this period, so check that older EPS is adjusted for it.');
       if (data.snapshot) warnings.push('Live lookup failed. These are the saved watchlist numbers, with EPS worked out from price and P/E.');
       header.append(element('div', {}, element('h3', {textContent: data.name}),
         muted(`${data.ticker} · ${facts.join(' · ')} · ${data.snapshot ? 'saved watchlist data' : 'Yahoo Finance, may be delayed'}`)),
@@ -289,7 +291,7 @@
         multiples.length ? `P/E at year ends was ${Math.min(...multiples)} to ${Math.max(...multiples)}.` : ''].join(' ')));
       const bars = [...rows.map(r => ({label: r.end.slice(0, 7), eps: r.eps, pe: r.pe}))];
       if (Number.isFinite(data.eps)) bars.push({label: 'Last 12m', eps: round(data.eps, 2), pe: data.pe && round(data.pe), latest: true});
-      const drawing = svg('Diluted EPS by year: ' + bars.map(b => `${b.label} ${b.eps}`).join(', '), 190);
+      const drawing = svg('EPS by year: ' + bars.map(b => `${b.label} ${b.eps}`).join(', '), 190);
       const high = Math.max(0, ...bars.map(b => b.eps)), low = Math.min(0, ...bars.map(b => b.eps));
       const y = value => 22 + (high - value) / ((high - low) || 1) * 118, width = 440 / bars.length;
       bars.forEach((bar, i) => {
@@ -300,7 +302,7 @@
         shape(drawing, 'text', {x: middle, y: 164, 'text-anchor': 'middle'}, bar.label);
         shape(drawing, 'text', {x: middle, y: 180, 'text-anchor': 'middle'}, bar.pe ? `P/E ${bar.pe}` : 'P/E —');
       });
-      past.append(element('div', {className: 'valuation-history'}, drawing), muted('Diluted EPS as reported.'));
+      past.append(element('div', {className: 'valuation-history'}, drawing), muted(data.estimated ? 'Yearly EPS is estimated from net income and average share count, so it can differ slightly from the reported figure.' : 'Diluted EPS as reported.'));
     }
 
     function clear() {

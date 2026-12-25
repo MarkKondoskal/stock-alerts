@@ -25,7 +25,7 @@ class ValuationTests(unittest.TestCase):
                         patch.object(dashboard, 'get_file', lambda path, data=False: (__import__('copy').deepcopy(self.files[path]), 'a' * 40)),
                         patch.object(dashboard, 'put_file', lambda path, content, message, sha, data=False: self.files.__setitem__(path, content)),
                         patch.object(valuation, 'fetch_info', lambda symbol: INFO),
-                        patch.object(valuation, 'fetch_history', lambda symbol: ([('2025-12-31', 8.0, 200.0), ('2024-12-31', float('nan'), 1.0), ('2023-12-31', 5.0, 100.0)], False))):
+                        patch.object(valuation, 'fetch_history', lambda symbol: ([('2025-12-31', 8.0, 200.0), ('2024-12-31', float('nan'), 1.0), ('2023-12-31', 5.0, 100.0)], False, False))):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -42,6 +42,14 @@ class ValuationTests(unittest.TestCase):
         with patch.object(valuation, 'fetch_history', side_effect=RuntimeError('offline')):
             body = self.client.get('/api/private/valuation/GOOG', headers=AUTH).get_json()
         self.assertEqual((body['eps'], body['history']), (8.13, []))
+
+    def test_estimated_eps_handles_splits_once(self):
+        from datetime import date
+        y1, y2, y3 = date(2022, 12, 31), date(2023, 12, 31), date(2024, 12, 31)
+        income, split = {y1: 100, y2: 200, y3: 300}, [(date(2023, 9, 1), 2.0)]
+        for first in (50, 100):  # provider did not / did restate the old count
+            self.assertEqual(valuation.estimated_eps(income, {y1: first, y2: 100, y3: 100}, split), {y1: 1, y2: 2, y3: 3})
+        self.assertEqual(valuation.estimated_eps({y1: 5, y2: float('nan')}, {y2: 10}, []), {})
 
     def test_warnings(self):
         self.assertEqual(valuation.history_rows([('2025-12-31', 2, 40)], False)[0]['pe'], None)
