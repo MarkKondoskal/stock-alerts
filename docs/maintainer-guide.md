@@ -80,6 +80,12 @@ python web/app.py
 
 Open `http://127.0.0.1:8000/public` for the public view or `http://127.0.0.1:8000/` for the private login. Local `.env` files are ignored by Git; hosting environment variables take precedence.
 
+### Valuation tab
+
+Saved views are stored in `valuation/valuations.json` in the private data repository. Visitors' saves stay in their browser. Automatic public ticker lookup is off unless the web service has `VALUATION_PUBLIC_LOOKUP=1`; check the data provider's terms before turning it on. The private tab's lookup needs only the dashboard password.
+
+When a live lookup fails, the private tab falls back to the prepared watchlist snapshot. An alert from a valuation replaces the target set by that company's earlier valuation. To compare loaded figures with a second source, run `python web/check_valuation.py GOOG MU NOVO-B.CO`.
+
 ### 4. Deploy on Render
 
 Create or configure a Python web service from the code repository. With the repository root as the service root, use:

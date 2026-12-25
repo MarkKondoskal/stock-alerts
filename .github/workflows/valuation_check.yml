@@ -1,0 +1,33 @@
+name: Valuation data check
+
+# Prints live figures to compare with a second source. No secrets, no writes.
+on:
+  workflow_dispatch:
+    inputs:
+      tickers:
+        description: Tickers separated by spaces
+        default: GOOG MU NOVO-B.CO JPM RIVN
+  pull_request:
+    paths:
+      - '.github/workflows/valuation_check.yml'
+      - 'web/valuation.py'
+      - 'web/check_valuation.py'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TICKERS: ${{ inputs.tickers || 'GOOG MU NOVO-B.CO NVO JPM RIVN' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -q -r web/requirements.txt
+      - run: |
+          read -ra symbols <<< "$TICKERS"
+          python web/check_valuation.py "${symbols[@]}"

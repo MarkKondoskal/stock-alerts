@@ -1292,6 +1292,10 @@ def invalidate_public_reads(response):
     return response
 
 
+import valuation
+valuation.register(app, sys.modules[__name__])
+
+
 if __name__ == "__main__":
     # Local development only. Use Gunicorn for deployment.
     app.run(
