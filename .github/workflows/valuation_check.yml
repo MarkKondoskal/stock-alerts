@@ -36,7 +36,11 @@ jobs:
           python -c "
           import yfinance as yf
           print(yf.__version__)
-          s = yf.Ticker('GOOG').income_stmt
-          print(type(s), getattr(s, 'shape', None))
-          print([i for i in s.index if 'EPS' in str(i)], list(s.columns))
+          for t in ('GOOG', 'MU', 'JPM', 'NVO'):
+              c = yf.Ticker(t); s = c.income_stmt
+              print(t, list(s.index))
+              rows = [i for i in s.index if any(w in str(i) for w in ('Share', 'Common', 'EPS', 'Net Income'))]
+              print(s.loc[rows].to_string())
+              q = c.quarterly_income_stmt; print('quarterly', [i for i in q.index if 'EPS' in str(i) or 'Share' in str(i)])
+              b = c.balance_sheet; print('balance', [i for i in b.index if 'Share' in str(i)])
           "
