@@ -1,0 +1,207 @@
+"""Valuation tab: company lookup, private saved views and price alerts."""
+import math
+import os
+from collections import deque
+from datetime import datetime, timezone
+from threading import RLock
+from time import monotonic
+
+import requests
+from flask import jsonify, request
+
+from watchlist_rules import ticker_symbol, validate_watchlist
+
+PATH = 'valuation/valuations.json'
+WATCHLIST = 'alerts/watchlist.json'
+CACHE_SECONDS, FAILURE_SECONDS, CACHE_SIZE = 900, 60, 256
+CLIENT_LIMIT, TOTAL_LIMIT = 10, 60  # uncached lookups per minute, per worker
+MAX_VIEWS = 50
+
+_cache, _calls, _lock = {}, deque(), RLock()
+
+
+class Busy(Exception):
+    pass
+
+
+def reset():
+    with _lock:
+        _cache.clear()
+        _calls.clear()
+
+
+def finite(value):
+    try:
+        value = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def fetch_info(symbol):
+    import yfinance
+    return yfinance.Ticker(symbol).info
+
+
+def project(info, symbol):
+    price = finite(info.get('currentPrice')) or finite(info.get('regularMarketPrice'))
+    if not price or price <= 0:
+        return None
+    currency = str(info.get('currency') or '')
+    reported = str(info.get('financialCurrency') or currency)
+    return {'ticker': symbol, 'name': str(info.get('longName') or info.get('shortName') or symbol),
+            'currency': currency, 'price': price, 'eps': finite(info.get('trailingEps')),
+            'pe': finite(info.get('trailingPE')), 'forward_pe': finite(info.get('forwardPE')),
+            'currency_warning': reported != currency,
+            'fetched_at': datetime.now(timezone.utc).isoformat()}
+
+
+def lookup(symbol, client):
+    """Cached quote. Request limits apply only when Yahoo would be called."""
+    now = monotonic()
+    with _lock:
+        entry = _cache.get(symbol)
+        if entry and now < entry[0]:
+            return entry[1]
+        while _calls and now - _calls[0][0] >= 60:
+            _calls.popleft()
+        if len(_calls) >= TOTAL_LIMIT or sum(c == client for _, c in _calls) >= CLIENT_LIMIT:
+            raise Busy()
+        _calls.append((now, client))
+    try:
+        result = project(fetch_info(symbol), symbol)
+    except Exception:  # yfinance raises many unrelated types
+        result = None
+    with _lock:
+        if len(_cache) >= CACHE_SIZE:
+            _cache.clear()
+        _cache[symbol] = (now + (CACHE_SECONDS if result else FAILURE_SECONDS), result)
+    return result
+
+
+def clean_view(raw):
+    if not isinstance(raw, dict):
+        raise ValueError('Expected a valuation object')
+    view = {key: finite(raw.get(key)) for key in ('price', 'eps', 'growth', 'multiple', 'required')}
+    if any(value is None for value in view.values()):
+        raise ValueError('All five numbers are required')
+    if min(view['price'], view['eps'], view['multiple']) <= 0 or min(view['growth'], view['required']) <= -100:
+        raise ValueError('Price, EPS and P/E must be positive; percentages above -100')
+    note = raw.get('note', '')
+    if not isinstance(note, str) or len(note) > 2000:
+        raise ValueError('The note can be at most 2000 characters')
+    view['note'] = note.strip()
+    view['currency'] = str(raw.get('currency') or '')[:8]
+    return view
+
+
+def entry_price(view):
+    end = view['eps'] * (1 + view['growth'] / 100) ** 5 * view['multiple']
+    return round(end / (1 + view['required'] / 100) ** 5, 2)
+
+
+def register(app, host):
+    """host supplies the app's GitHub helpers, looked up at request time."""
+    def read(path, missing):
+        try:
+            return host.get_file(path, data=True)
+        except requests.HTTPError as exc:
+            if exc.response is None or exc.response.status_code != 404:
+                raise
+            return missing, None
+
+    def write(path, content, sha, message):
+        if sha:
+            host.put_file(path, content, message, sha=sha, data=True)
+            return
+        import base64, json
+        _, branch = host.repository_and_branch(data=True)
+        response = requests.put(host.repo_url(path, data=True), headers=host.gh_headers(), timeout=20, json={
+            'message': message, 'branch': branch,
+            'content': base64.b64encode((json.dumps(content, indent=2, ensure_ascii=False) + '\n').encode()).decode()})
+        response.raise_for_status()
+
+    def private_json(body, status=200):
+        response = jsonify(body)
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response, status
+
+    def quote_response(symbol):
+        try:
+            symbol = ticker_symbol(symbol)
+        except ValueError:
+            return jsonify({'error': 'That is not a valid ticker.'}), 400
+        forwarded = request.headers.get('X-Forwarded-For', '')
+        client = forwarded.split(',')[-1].strip() or request.remote_addr or ''
+        try:
+            result = lookup(symbol, client)
+        except Busy:
+            return jsonify({'error': 'Too many lookups right now. Wait a minute or type the numbers in.'}), 429
+        if result is None:
+            return jsonify({'error': 'No data found for that ticker. Type the numbers in instead.'}), 404
+        return jsonify(result)
+
+    @app.get('/api/public/valuation/<symbol>')
+    def public_valuation_quote(symbol):
+        # Off until the data provider's terms allow public lookups.
+        if os.getenv('VALUATION_PUBLIC_LOOKUP', '').strip() != '1':
+            return jsonify({'error': 'Automatic lookup is off here. Type the numbers in below.'}), 403
+        return quote_response(symbol)
+
+    @app.get('/api/private/valuation/<symbol>')
+    def private_valuation_quote(symbol):
+        return host.require_auth() or quote_response(symbol)
+
+    @app.get('/api/private/valuations')
+    def valuations_get():
+        error = host.require_auth()
+        if error:
+            return error
+        try:
+            return private_json(read(PATH, {})[0])
+        except (requests.RequestException, ValueError, KeyError, TypeError, RuntimeError):
+            app.logger.exception('Saved valuations unavailable')
+            return private_json({'error': 'Could not load saved valuations.'}, 502)
+
+    @app.post('/api/private/valuations/<symbol>')
+    def valuations_post(symbol):
+        """Save a dated view and, if asked, add its entry price as a price target."""
+        error = host.require_auth()
+        if error:
+            return error
+        body = request.get_json(silent=True)
+        try:
+            symbol = ticker_symbol(symbol)
+            view = clean_view(body)
+            target = entry_price(view)
+            alert = body.get('alert') is True
+            if alert and not 0 < target < view['price']:
+                raise ValueError('The entry price is not below the current price, so the alert would fire at once.')
+        except (ValueError, TypeError, OverflowError) as exc:
+            return private_json({'error': str(exc)}, 400)
+        view.update(date=datetime.now(timezone.utc).date().isoformat(), entry=target, alert=False)
+        try:
+            saved, sha = read(PATH, {})
+            saved[symbol] = ([view] + saved.get(symbol, []))[:MAX_VIEWS]
+            write(PATH, saved, sha, f'Save {symbol} valuation')
+        except (requests.RequestException, ValueError, KeyError, TypeError, RuntimeError):
+            app.logger.exception('Valuation save failed')
+            return private_json({'error': 'Could not save. Reload and try again.'}, 502)
+        if not alert:
+            return private_json({'saved': saved, 'message': f'Saved {symbol}.'})
+        try:
+            watchlist, watch_sha = read(WATCHLIST, {})
+            watchlist = validate_watchlist(watchlist)
+            entry = watchlist.setdefault(symbol, {'price_targets': [], 'valuation_targets': {}})
+            entry['price_targets'] = sorted(set(entry['price_targets']) | {target})
+            write(WATCHLIST, watchlist, watch_sha, f'Add {symbol} price target from valuation')
+        except (requests.RequestException, ValueError, KeyError, TypeError, RuntimeError):
+            app.logger.exception('Valuation alert failed')
+            return private_json({'saved': saved, 'error': 'The view was saved, but the alert was not added.'}, 502)
+        try:  # Mark the view; the alert already exists if this fails.
+            saved, sha = read(PATH, {})
+            saved[symbol][0]['alert'] = True
+            write(PATH, saved, sha, f'Mark {symbol} alert')
+        except (requests.RequestException, ValueError, KeyError, TypeError, RuntimeError, IndexError):
+            app.logger.exception('Could not mark the alert on the saved view')
+        return private_json({'saved': saved, 'message': f'Saved {symbol} and added a price target at {target}.'})

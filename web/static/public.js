@@ -262,6 +262,7 @@ function activateTab(tabName, moveFocus = false) {
 
         ["sentiment", elements.sentimentTab, elements.sentimentPanel],
         ["research", elements.researchTab, elements.researchPanel],
+        ["valuation", document.getElementById("valuationTab"), document.getElementById("valuationPanel")],
 
     ];
 
@@ -281,7 +282,7 @@ function activateTab(tabName, moveFocus = false) {
 
     const controls = document.querySelector('.account-switcher');
 
-    if (controls) controls.hidden = tabName === 'watchlist' || tabName === 'sentiment' || tabName === 'research';
+    if (controls) controls.hidden = tabName === 'watchlist' || tabName === 'sentiment' || tabName === 'research' || tabName === 'valuation';
 
     document.querySelectorAll('[data-holdings-control]').forEach(item => {
 
@@ -300,6 +301,7 @@ function activateTab(tabName, moveFocus = false) {
     if (tabName === 'watchlist' && Date.now() - watchlistLoadedAt >= 30000) loadDashboard();
 
     if (tabName === 'research') window.Research.load('public');
+    if (tabName === 'valuation') window.Valuation.load('public');
     if (tabName === 'sentiment') window.StockSentiment?.load('public');
 
     if (tabName === 'activity') window.loadPublicTradeActivity(selectedAccount);
@@ -308,9 +310,9 @@ function activateTab(tabName, moveFocus = false) {
 
 
 
-const publicTabNames = ['holdings', 'activity', 'watchlist', 'sentiment', 'research'];
+const publicTabNames = ['holdings', 'activity', 'watchlist', 'sentiment', 'research', 'valuation'];
 
-const publicTabButtons = [elements.holdingsTab, elements.tradeActivityTab, elements.watchlistTab, elements.sentimentTab, elements.researchTab];
+const publicTabButtons = [elements.holdingsTab, elements.tradeActivityTab, elements.watchlistTab, elements.sentimentTab, elements.researchTab, document.getElementById('valuationTab')];
 
 publicTabButtons.forEach((button, index) => {
 

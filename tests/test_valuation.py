@@ -1,0 +1,66 @@
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+WEB = Path(__file__).resolve().parents[1] / 'web'
+sys.path.insert(0, str(WEB))
+import app as dashboard
+import valuation
+
+ENV = {'DASHBOARD_PASSWORD': 'pw', 'GITHUB_TOKEN': 't', 'GITHUB_REPOSITORY': 'o/r',
+       'GITHUB_DATA_REPOSITORY': 'o/d', 'VALUATION_PUBLIC_LOOKUP': ''}
+AUTH = {'Authorization': 'Bearer pw'}
+INFO = {'currentPrice': 173.78, 'trailingEps': 8.13, 'currency': 'USD', 'longName': 'Alphabet Inc.'}
+VIEW = {'price': 173.78, 'eps': 8.13, 'growth': 12, 'multiple': 25, 'required': 17, 'note': 'x'}
+
+
+class ValuationTests(unittest.TestCase):
+    def setUp(self):
+        valuation.reset()
+        self.client = dashboard.app.test_client()
+        self.files = {valuation.PATH: {}, valuation.WATCHLIST: {'MU': {'price_targets': [50], 'valuation_targets': {}}}}
+        for patcher in (patch.dict(os.environ, ENV),
+                        patch.object(dashboard, 'get_file', lambda path, data=False: (__import__('copy').deepcopy(self.files[path]), 'a' * 40)),
+                        patch.object(dashboard, 'put_file', lambda path, content, message, sha, data=False: self.files.__setitem__(path, content)),
+                        patch.object(valuation, 'fetch_info', lambda symbol: INFO)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_public_lookup_is_off_by_default(self):
+        self.assertEqual(self.client.get('/api/public/valuation/GOOG').status_code, 403)
+        with patch.dict(os.environ, {'VALUATION_PUBLIC_LOOKUP': '1'}):
+            self.assertEqual(self.client.get('/api/public/valuation/GOOG').get_json()['eps'], 8.13)
+
+    def test_private_routes_need_the_password(self):
+        self.assertEqual(self.client.get('/api/private/valuation/GOOG').status_code, 401)
+        self.assertEqual(self.client.get('/api/private/valuations').status_code, 401)
+        self.assertEqual(self.client.post('/api/private/valuations/GOOG', json=VIEW).status_code, 401)
+
+    def test_lookups_are_cached_and_limited(self):
+        with patch.object(valuation, 'CLIENT_LIMIT', 1):
+            self.assertEqual(self.client.get('/api/private/valuation/GOOG', headers=AUTH).status_code, 200)
+            self.assertEqual(self.client.get('/api/private/valuation/GOOG', headers=AUTH).status_code, 200)
+            self.assertEqual(self.client.get('/api/private/valuation/MU', headers=AUTH).status_code, 429)
+
+    def test_save_without_alert_leaves_the_watchlist(self):
+        self.assertEqual(self.client.post('/api/private/valuations/GOOG', json=VIEW, headers=AUTH).status_code, 200)
+        self.assertEqual(self.files[valuation.PATH]['GOOG'][0]['entry'], 163.38)
+        self.assertNotIn('GOOG', self.files[valuation.WATCHLIST])
+
+    def test_alert_adds_a_target_and_keeps_others(self):
+        response = self.client.post('/api/private/valuations/GOOG', json={**VIEW, 'alert': True}, headers=AUTH)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.files[valuation.WATCHLIST]['GOOG']['price_targets'], [163.38])
+        self.assertEqual(self.files[valuation.WATCHLIST]['MU']['price_targets'], [50])
+        self.assertTrue(self.files[valuation.PATH]['GOOG'][0]['alert'])
+
+    def test_alert_that_would_fire_at_once_is_refused(self):
+        response = self.client.post('/api/private/valuations/GOOG', json={**VIEW, 'required': 5, 'alert': True}, headers=AUTH)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.files[valuation.PATH], {})
+
+
+if __name__ == '__main__':
+    unittest.main()
