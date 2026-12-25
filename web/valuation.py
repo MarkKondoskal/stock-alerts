@@ -5,6 +5,7 @@ from collections import deque
 from datetime import datetime, timezone
 from threading import RLock
 from time import monotonic
+from uuid import uuid4
 
 import requests
 from flask import jsonify, request
@@ -44,16 +45,19 @@ def fetch_info(symbol):
 
 
 def fetch_history(symbol):
-    """Annual diluted EPS and the month-end close at each fiscal year end."""
+    """([(year end, diluted EPS, month-end close)], whether shares split in the period)."""
     import yfinance
     company = yfinance.Ticker(symbol)
     statement = company.income_stmt
     if statement is None or 'Diluted EPS' not in statement.index:
-        return []
+        return [], False
     bars = company.history(period='6y', interval='1mo', auto_adjust=False)
     closes = {(day.year, day.month): value for day, value in bars['Close'].items()} if len(bars) else {}
-    return [(day.date().isoformat(), eps, closes.get((day.year, day.month)))
+    rows = [(day.date().isoformat(), eps, closes.get((day.year, day.month)))
             for day, eps in statement.loc['Diluted EPS'].items()]
+    first = min((row[0] for row in rows), default='')
+    splits = bars['Stock Splits'] if 'Stock Splits' in bars else {}
+    return rows, any(value and day.date().isoformat() > first for day, value in splits.items())
 
 
 def history_rows(raw, comparable):
@@ -89,8 +93,8 @@ def project(info, symbol):
             'fetched_at': datetime.now(timezone.utc).isoformat()}
 
 
-def lookup(symbol, client):
-    """Cached quote. Request limits apply only when Yahoo would be called."""
+def lookup(symbol, client=None):
+    """Cached quote. Visitors are limited when Yahoo would be called; the owner is not."""
     now = monotonic()
     with _lock:
         entry = _cache.get(symbol)
@@ -98,23 +102,46 @@ def lookup(symbol, client):
             return entry[1]
         while _calls and now - _calls[0][0] >= 60:
             _calls.popleft()
-        if len(_calls) >= TOTAL_LIMIT or sum(c == client for _, c in _calls) >= CLIENT_LIMIT:
-            raise Busy()
-        _calls.append((now, client))
+        if client is not None:
+            if len(_calls) >= TOTAL_LIMIT or sum(c == client for _, c in _calls) >= CLIENT_LIMIT:
+                raise Busy()
+            _calls.append((now, client))
     try:
         result = project(fetch_info(symbol), symbol)
     except Exception:  # yfinance raises many unrelated types
         result = None
     if result:
         try:  # History is extra; a quote is still useful without it.
-            result['history'] = history_rows(fetch_history(symbol), not result['currency_warning'])
+            raw, split = fetch_history(symbol)
+            result.update(history=history_rows(raw, not result['currency_warning']), split_warning=split)
         except Exception:
-            result['history'] = []
+            result.update(history=[], split_warning=False)
     with _lock:
         if len(_cache) >= CACHE_SIZE:
             _cache.clear()
         _cache[symbol] = (now + (CACHE_SECONDS if result else FAILURE_SECONDS), result)
     return result
+
+
+def from_snapshot(symbol, market):
+    """Fallback for watchlist companies: EPS implied by the saved price and P/E."""
+    price = finite((market or {}).get('price'))
+    pe = finite(((market or {}).get('valuations') or {}).get('PE'))
+    if not price or price <= 0:
+        return None
+    return {'ticker': symbol, 'name': symbol, 'currency': market.get('currency') or '', 'price': price,
+            'eps': round(price / pe, 4) if pe and pe > 0 else None, 'pe': pe, 'forward_pe': None,
+            'currency_warning': False, 'pe_warning': False, 'split_warning': False, 'history': [],
+            'snapshot': True, 'fetched_at': market.get('fetched_at')}
+
+
+def clean_case(raw):
+    if not isinstance(raw, dict):
+        raise ValueError('Invalid scenario')
+    case = {key: finite(raw.get(key)) for key in ('growth', 'multiple')}
+    if None in case.values() or not -100 < case['growth'] <= 1000 or not 0 < case['multiple'] <= 10000:
+        raise ValueError('Scenario growth or P/E is out of range')
+    return case
 
 
 def clean_view(raw):
@@ -125,6 +152,11 @@ def clean_view(raw):
         raise ValueError('All five numbers are required')
     if min(view['price'], view['eps'], view['multiple']) <= 0 or min(view['growth'], view['required']) <= -100:
         raise ValueError('Price, EPS and P/E must be positive; percentages above -100')
+    if max(view['price'], view['eps']) > 1e9 or max(view['growth'], view['required']) > 1000 or view['multiple'] > 10000:
+        raise ValueError('One of the numbers is too large')
+    for name in ('bear', 'bull'):
+        if raw.get(name) is not None:
+            view[name] = clean_case(raw[name])
     note = raw.get('note', '')
     if not isinstance(note, str) or len(note) > 2000:
         raise ValueError('The note can be at most 2000 characters')
@@ -164,31 +196,49 @@ def register(app, host):
         response.headers['Cache-Control'] = 'private, no-store'
         return response, status
 
-    def quote_response(symbol):
+    def snapshot(symbol):
+        try:
+            from prepared import select
+            return from_snapshot(symbol, select(host._prepared_bundle(), 'watchlist', symbol))
+        except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
+            return None
+
+    def public_lookup():
+        # Off until the data provider's terms allow public lookups.
+        return os.getenv('VALUATION_PUBLIC_LOOKUP', '').strip() == '1'
+
+    def quote_response(symbol, public):
         try:
             symbol = ticker_symbol(symbol)
         except ValueError:
             return jsonify({'error': 'That is not a valid ticker.'}), 400
-        forwarded = request.headers.get('X-Forwarded-For', '')
-        client = forwarded.split(',')[-1].strip() or request.remote_addr or ''
+        client = None
+        if public:
+            forwarded = request.headers.get('X-Forwarded-For', '')
+            client = forwarded.split(',')[0].strip() or request.remote_addr or ''
         try:
             result = lookup(symbol, client)
         except Busy:
             return jsonify({'error': 'Too many lookups right now. Wait a minute or type the numbers in.'}), 429
+        if result is None and not public:
+            result = snapshot(symbol)
         if result is None:
             return jsonify({'error': 'No data found for that ticker. Type the numbers in instead.'}), 404
         return jsonify(result)
 
     @app.get('/api/public/valuation/<symbol>')
     def public_valuation_quote(symbol):
-        # Off until the data provider's terms allow public lookups.
-        if os.getenv('VALUATION_PUBLIC_LOOKUP', '').strip() != '1':
+        if not public_lookup():
             return jsonify({'error': 'Automatic lookup is off here. Type the numbers in below.'}), 403
-        return quote_response(symbol)
+        return quote_response(symbol, public=True)
+
+    @app.get('/api/public/valuation')
+    def public_valuation_settings():
+        return jsonify({'lookup': public_lookup()})
 
     @app.get('/api/private/valuation/<symbol>')
     def private_valuation_quote(symbol):
-        return host.require_auth() or quote_response(symbol)
+        return host.require_auth() or quote_response(symbol, public=False)
 
     @app.get('/api/private/valuations')
     def valuations_get():
@@ -217,7 +267,7 @@ def register(app, host):
                 raise ValueError('The entry price is not below the current price, so the alert would fire at once.')
         except (ValueError, TypeError, OverflowError) as exc:
             return private_json({'error': str(exc)}, 400)
-        view.update(date=datetime.now(timezone.utc).date().isoformat(), entry=target, alert=False)
+        view.update(id=uuid4().hex, date=datetime.now(timezone.utc).date().isoformat(), entry=target, alert=False)
         try:
             saved, sha = read(PATH, {})
             saved[symbol] = ([view] + saved.get(symbol, []))[:MAX_VIEWS]
@@ -231,15 +281,41 @@ def register(app, host):
             watchlist, watch_sha = read(WATCHLIST, {})
             watchlist = validate_watchlist(watchlist)
             entry = watchlist.setdefault(symbol, {'price_targets': [], 'valuation_targets': {}})
-            entry['price_targets'] = sorted(set(entry['price_targets']) | {target})
+            # A new valuation alert replaces the one from an earlier valuation.
+            earlier = {v['entry'] for v in saved[symbol] if v.get('alert')}
+            replaced = sorted((earlier & set(entry['price_targets'])) - {target})
+            entry['price_targets'] = sorted((set(entry['price_targets']) - earlier) | {target})
             write(WATCHLIST, watchlist, watch_sha, f'Add {symbol} price target from valuation')
         except (requests.RequestException, ValueError, KeyError, TypeError, RuntimeError):
             app.logger.exception('Valuation alert failed')
             return private_json({'saved': saved, 'error': 'The view was saved, but the alert was not added.'}, 502)
         try:  # Mark the view; the alert already exists if this fails.
             saved, sha = read(PATH, {})
-            saved[symbol][0]['alert'] = True
+            for item in saved[symbol]:
+                item['alert'] = item['id'] == view['id']
             write(PATH, saved, sha, f'Mark {symbol} alert')
         except (requests.RequestException, ValueError, KeyError, TypeError, RuntimeError, IndexError):
             app.logger.exception('Could not mark the alert on the saved view')
-        return private_json({'saved': saved, 'message': f'Saved {symbol} and added a price target at {target}.'})
+        message = f'Saved {symbol} and added a price target at {target}.'
+        if replaced:
+            message += f" It replaces {', '.join(map(str, replaced))} from an earlier valuation."
+        return private_json({'saved': saved, 'message': message})
+
+    @app.delete('/api/private/valuations/<symbol>/<view_id>')
+    def valuations_delete(symbol, view_id):
+        error = host.require_auth()
+        if error:
+            return error
+        try:
+            saved, sha = read(PATH, {})
+            kept = [view for view in saved.get(symbol, []) if view.get('id') != view_id]
+            if len(kept) == len(saved.get(symbol, [])):
+                return private_json({'error': 'That view is already gone. Reload the tab.'}, 404)
+            saved[symbol] = kept
+            if not kept:
+                del saved[symbol]
+            write(PATH, saved, sha, f'Remove {symbol} valuation')
+        except (requests.RequestException, ValueError, KeyError, TypeError, RuntimeError):
+            app.logger.exception('Valuation removal failed')
+            return private_json({'error': 'Could not remove it. Reload and try again.'}, 502)
+        return private_json({'saved': saved, 'message': 'Removed. Any price target stays on your watchlist.'})

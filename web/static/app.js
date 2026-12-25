@@ -75,6 +75,7 @@ function disconnect() {
     $('#alert-history-rows').innerHTML = '<tr><td colspan="5">Loading alert history…</td></tr>';
     $('#watchlist-status').textContent = '';
     window.resetPrivateHoldings?.();
+    window.Valuation?.reset();
     connected(false);
 }
 
@@ -102,7 +103,13 @@ function parseTargets(v){const values=v.split(',').map(x=>x.trim()).filter(Boole
 function vals(item,metric,dir){const m=item.valuation_targets?.[metric];if(Array.isArray(m)) return dir==='trim'?m:[];return m?.[dir]||[]}
 function renderWatchlist(){const rows=Object.entries(watchlist).sort(([a,av],[b,bv])=>(watchSort==='nearest'?(WatchlistUI.nearest(av,watchMarket[a]?.market||{})-WatchlistUI.nearest(bv,watchMarket[b]?.market||{})):0)||a.localeCompare(b)).map(([ticker,item])=>{
 const market=watchMarket[ticker]?.market||{};const inputs=[['Price buy','prices',item.price_targets],['Forward P/E trim','fxpe-trim',vals(item,'FxPE','trim')],['Forward P/E buy','fxpe-buy',vals(item,'FxPE','buy')],['P/E trim','pe-trim',vals(item,'PE','trim')],['P/E buy','pe-buy',vals(item,'PE','buy')],['P/S trim','ps-trim',vals(item,'P/S','trim')],['P/S buy','ps-buy',vals(item,'P/S','buy')]];
-return `<tr data-ticker="${esc(ticker)}"><td><span class="ticker">${esc(ticker)}</span></td><td>${WatchlistUI.price(market)}</td><td>${WatchlistUI.valuations(market)}</td><td class="watch-proximity">${WatchlistUI.proximity(item,market)}</td><td><details class="watch-target-editor"><summary class="watch-summary">${inputs.filter(x=>x[2]?.length).map(x=>`${esc(x[0])}: ${targetArray(x[2])}`).join('<br>')||'Add targets'}</summary>${inputs.map(([label,cls,values])=>`<label>${esc(label)}<input class="target-input ${cls}" value="${targetArray(values)}" placeholder="Comma-separated targets"></label>`).join('')}</details></td><td><button class="remove-row" title="Remove ticker">×</button></td></tr>`;}).join('');$('#watchlist-rows').innerHTML=rows||'<tr><td colspan="6" class="muted">No watchlist tickers found.</td></tr>';
+return `<tr data-ticker="${esc(ticker)}"><td><span class="ticker">${esc(ticker)}</span></td><td>${WatchlistUI.price(market)}</td><td>${WatchlistUI.valuations(market)}</td><td class="watch-proximity">${WatchlistUI.proximity(item,market)}</td><td><details class="watch-target-editor"><summary class="watch-summary">${inputs.filter(x=>x[2]?.length).map(x=>`${esc(x[0])}: ${targetArray(x[2])}`).join('<br>')||'Add targets'}</summary>${inputs.map(([label,cls,values])=>`<label>${esc(label)}<input class="target-input ${cls}" value="${targetArray(values)}" placeholder="Comma-separated targets"></label>`).join('')}</details></td><td><button class="value-row" type="button" title="Open in Valuation">Value</button> <button class="remove-row" title="Remove ticker">×</button></td></tr>`;}).join('');$('#watchlist-rows').innerHTML=rows||'<tr><td colspan="6" class="muted">No watchlist tickers found.</td></tr>';
+    document.querySelectorAll('.value-row').forEach(button => {
+        button.onclick = () => {
+            showTab('valuation');
+            window.Valuation.show('private', button.closest('tr').dataset.ticker);
+        };
+    });
     document.querySelectorAll('.remove-row').forEach(button => {
         button.onclick = () => {
             const row = button.closest('tr');

@@ -25,7 +25,7 @@ class ValuationTests(unittest.TestCase):
                         patch.object(dashboard, 'get_file', lambda path, data=False: (__import__('copy').deepcopy(self.files[path]), 'a' * 40)),
                         patch.object(dashboard, 'put_file', lambda path, content, message, sha, data=False: self.files.__setitem__(path, content)),
                         patch.object(valuation, 'fetch_info', lambda symbol: INFO),
-                        patch.object(valuation, 'fetch_history', lambda symbol: [('2025-12-31', 8.0, 200.0), ('2024-12-31', float('nan'), 1.0), ('2023-12-31', 5.0, 100.0)])):
+                        patch.object(valuation, 'fetch_history', lambda symbol: ([('2025-12-31', 8.0, 200.0), ('2024-12-31', float('nan'), 1.0), ('2023-12-31', 5.0, 100.0)], False))):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -54,10 +54,22 @@ class ValuationTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/private/valuations/GOOG', json=VIEW).status_code, 401)
 
     def test_lookups_are_cached_and_limited(self):
-        with patch.object(valuation, 'CLIENT_LIMIT', 1):
-            self.assertEqual(self.client.get('/api/private/valuation/GOOG', headers=AUTH).status_code, 200)
-            self.assertEqual(self.client.get('/api/private/valuation/GOOG', headers=AUTH).status_code, 200)
-            self.assertEqual(self.client.get('/api/private/valuation/MU', headers=AUTH).status_code, 429)
+        with patch.object(valuation, 'CLIENT_LIMIT', 1), patch.dict(os.environ, {'VALUATION_PUBLIC_LOOKUP': '1'}):
+            self.assertEqual(self.client.get('/api/public/valuation/GOOG').status_code, 200)
+            self.assertEqual(self.client.get('/api/public/valuation/GOOG').status_code, 200)
+            self.assertEqual(self.client.get('/api/public/valuation/MU').status_code, 429)
+            self.assertEqual(self.client.get('/api/private/valuation/MU', headers=AUTH).status_code, 200)
+
+    def test_owner_falls_back_to_the_watchlist_snapshot(self):
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        bundle = {'schema': 1, 'generated_at': now, 'watchlist': {'MU': {
+            'price': 100, 'price_as_of': None, 'currency': 'USD', 'valuations': {'PE': 20}, 'fetched_at': now}}}
+        with patch.object(valuation, 'fetch_info', side_effect=RuntimeError('blocked')), \
+                patch.object(dashboard, '_prepared_bundle', lambda: bundle):
+            body = self.client.get('/api/private/valuation/MU', headers=AUTH).get_json()
+            self.assertEqual((body['price'], body['eps'], body['snapshot']), (100, 5, True))
+            self.assertEqual(self.client.get('/api/private/valuation/ZZZ', headers=AUTH).status_code, 404)
 
     def test_save_without_alert_leaves_the_watchlist(self):
         self.assertEqual(self.client.post('/api/private/valuations/GOOG', json=VIEW, headers=AUTH).status_code, 200)
@@ -70,6 +82,22 @@ class ValuationTests(unittest.TestCase):
         self.assertEqual(self.files[valuation.WATCHLIST]['GOOG']['price_targets'], [163.38])
         self.assertEqual(self.files[valuation.WATCHLIST]['MU']['price_targets'], [50])
         self.assertTrue(self.files[valuation.PATH]['GOOG'][0]['alert'])
+
+    def test_new_alert_replaces_only_the_earlier_valuation_target(self):
+        post = lambda **extra: self.client.post('/api/private/valuations/MU', json={**VIEW, 'alert': True, **extra}, headers=AUTH)
+        post()
+        self.assertIn('replaces 163.38', post(required=20).get_json()['message'])
+        self.assertEqual(self.files[valuation.WATCHLIST]['MU']['price_targets'], [50, 143.95])
+        self.assertEqual([v['alert'] for v in self.files[valuation.PATH]['MU']], [True, False])
+
+    def test_remove_and_bad_input(self):
+        saved = self.client.post('/api/private/valuations/MU', json=VIEW, headers=AUTH).get_json()['saved']
+        url = '/api/private/valuations/MU/' + saved['MU'][0]['id']
+        self.assertEqual(self.client.delete(url).status_code, 401)
+        self.assertEqual(self.client.delete(url, headers=AUTH).get_json()['saved'], {})
+        self.assertEqual(self.client.delete(url, headers=AUTH).status_code, 404)
+        for bad in ({'growth': 1e300}, {'eps': -1}, {'price': 'x'}, {'bear': {'growth': 1}}):
+            self.assertEqual(self.client.post('/api/private/valuations/MU', json={**VIEW, **bad}, headers=AUTH).status_code, 400)
 
     def test_alert_that_would_fire_at_once_is_refused(self):
         response = self.client.post('/api/private/valuations/GOOG', json={**VIEW, 'required': 5, 'alert': True}, headers=AUTH)

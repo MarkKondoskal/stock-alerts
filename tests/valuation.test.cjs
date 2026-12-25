@@ -18,3 +18,14 @@ test('EPS growth needs profits at both ends', () => {
   assert.equal(epsGrowth([{end: '2023-12-31', eps: 4}, {end: '2025-12-31', eps: 9}]).toFixed(0), '50');
   assert.equal(epsGrowth([{end: '2023-12-31', eps: -1}, {end: '2025-12-31', eps: 9}]), null);
 });
+
+test('trailing EPS far above every full year is flagged', () => {
+  const {unusualEps, median, checkLink} = require('../web/static/valuation.js');
+  const alphabet = [5.8, 8.04, 10.8].map(eps => ({eps}));
+  assert.equal(unusualEps(19.12, alphabet), true);
+  assert.equal(unusualEps(11.5, alphabet), false);
+  assert.equal(unusualEps(5, []), false);
+  assert.equal(median([30, 10, 20, 24]), 22);
+  assert.equal(checkLink('GOOG'), 'https://stockanalysis.com/stocks/goog/financials/');
+  assert.equal(checkLink('NOVO-B.CO'), 'https://stockanalysis.com/quote/cph/NOVO.B/financials/');
+});
