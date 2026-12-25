@@ -84,7 +84,7 @@ Open `http://127.0.0.1:8000/public` for the public view or `http://127.0.0.1:800
 
 Saved views are stored in `valuation/valuations.json` in the private data repository. Visitors' saves stay in their browser. Automatic public ticker lookup is off unless the web service has `VALUATION_PUBLIC_LOOKUP=1`; check the data provider's terms before turning it on. The private tab's lookup needs only the dashboard password.
 
-When a live lookup fails, the private tab falls back to the prepared watchlist snapshot. An alert from a valuation replaces the target set by that company's earlier valuation. To compare loaded figures with a second source, run `python web/check_valuation.py GOOG MU NOVO-B.CO`.
+Yahoo refuses requests from some hosts, including Render. The private tab then starts the **Valuation lookup** workflow, which fetches the ticker and stores it in `valuation/quotes.json` in the private repository; the page waits for it, usually about a minute. Stored lookups are reused for an hour. This needs Actions write access to the code repository for the web token. If the fetch fails too, the tab uses the last stored lookup or the prepared watchlist snapshot and says so. An alert from a valuation replaces the target set by that company's earlier valuation. To compare loaded figures with a second source, run `python web/check_valuation.py GOOG MU NOVO-B.CO`.
 
 ### 4. Deploy on Render
 
@@ -114,6 +114,7 @@ Application definitions are in [`.github/workflows/`](../.github/workflows/). Sc
 |---|---|---|
 | Stock & Sentiment Alert Pipeline | Every 15 minutes, 07:00–21:59 UTC, Monday–Friday; manual | Scan targets, preserve attempt history, publish target changes, run sentiment checks |
 | Prepare dashboard snapshots | Hourly at minute 7, 07:00–23:00 UTC, Monday–Friday, plus manual runs and weekday recovery | Prepare dashboard and watchlist market data |
+| Valuation lookup | Started by the private Valuation tab; manual | Fetch one ticker when Yahoo refuses the web server |
 | Watchlist Manager | Manual | Add/remove/list targets or post Discord status |
 | Portfolio Earnings Report | Hourly; manual | Report earnings for current Merrill/Nordnet holdings; fails if none are found |
 | US Economic Data Monitor | Hourly, Monday–Friday; manual | Check economic readings and FOMC information |

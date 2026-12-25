@@ -15,11 +15,14 @@ from watchlist_rules import ticker_symbol, validate_watchlist
 
 PATH = 'valuation/valuations.json'
 WATCHLIST = 'alerts/watchlist.json'
+QUOTES = 'valuation/quotes.json'  # written by alerts/fetch_valuation.py
+WORKFLOW = 'valuation_lookup.yml'
+QUOTE_SECONDS, FETCH_SECONDS = 3600, 180  # reuse a stored lookup; wait for a requested one
 CACHE_SECONDS, FAILURE_SECONDS, CACHE_SIZE = 900, 60, 256
 CLIENT_LIMIT, TOTAL_LIMIT = 10, 60  # uncached lookups per minute, per worker
 MAX_VIEWS = 50
 
-_cache, _calls, _lock = {}, deque(), RLock()
+_cache, _calls, _requested, _lock = {}, deque(), {}, RLock()
 
 
 class Busy(Exception):
@@ -30,6 +33,7 @@ def reset():
     with _lock:
         _cache.clear()
         _calls.clear()
+        _requested.clear()
 
 
 def finite(value):
@@ -150,7 +154,8 @@ def lookup(symbol, client=None):
             _calls.append((now, client))
     try:
         result = project(fetch_info(symbol), symbol)
-    except Exception:  # yfinance raises many unrelated types
+    except Exception as exc:  # yfinance raises many unrelated types
+        logging.getLogger(__name__).warning('Live lookup failed: %s', type(exc).__name__)
         result = None
     if result:
         try:  # History is extra; a quote is still useful without it.
@@ -164,6 +169,15 @@ def lookup(symbol, client=None):
             _cache.clear()
         _cache[symbol] = (now + (CACHE_SECONDS if result else FAILURE_SECONDS), result)
     return result
+
+
+def fetched(entry):
+    """When a stored lookup was made, or None."""
+    try:
+        moment = datetime.fromisoformat(entry['fetched_at'])
+        return moment if moment.tzinfo else None
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def from_snapshot(symbol, market):
@@ -246,6 +260,62 @@ def register(app, host):
         except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
             return None
 
+    def stored(symbol):
+        try:
+            entry = read(QUOTES, {})[0].get(symbol)
+        except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
+            app.logger.exception('Stored lookups unavailable')
+            return None
+        return entry if fetched(entry) else None
+
+    def start_fetch(symbol):
+        """Ask GitHub Actions for this ticker. Returns when it was asked, or None."""
+        now = datetime.now(timezone.utc)
+        with _lock:
+            earlier = _requested.get(symbol)
+            if earlier and (now - earlier).total_seconds() < FETCH_SECONDS:
+                return earlier
+        try:
+            _, branch = host.repository_and_branch()
+            response = requests.post(host.api_repo_url(f'actions/workflows/{WORKFLOW}/dispatches'),
+                                     headers=host.gh_headers(), timeout=20,
+                                     json={'ref': branch, 'inputs': {'ticker': symbol}})
+            response.raise_for_status()
+        except (requests.RequestException, RuntimeError):
+            app.logger.exception('Could not start the valuation lookup workflow')
+            return None
+        with _lock:
+            _requested[symbol] = now
+        return now
+
+    def fetch_through_actions(symbol):
+        """Yahoo did not answer this server: reuse a stored lookup or request one."""
+        entry = stored(symbol)
+        usable = entry if entry and not entry.get('no_data') else None
+        if usable and (datetime.now(timezone.utc) - fetched(usable)).total_seconds() < QUOTE_SECONDS:
+            return private_json(usable)
+        fallback = {**usable, 'old': True} if usable else snapshot(symbol)
+        since = start_fetch(symbol)
+        if since:
+            return private_json({'pending': True, 'since': since.isoformat(), 'fallback': fallback}, 202)
+        if fallback:
+            return private_json(fallback)
+        return private_json({'error': 'Yahoo did not answer, and the GitHub lookup could not start. Type the numbers in instead.'}, 502)
+
+    def fetch_result(symbol, since):
+        try:
+            since = datetime.fromisoformat(since)
+            entry = stored(symbol)
+            if not entry or fetched(entry) < since:
+                return private_json({'pending': True}, 202)
+        except (TypeError, ValueError):
+            return private_json({'error': 'Invalid lookup time.'}, 400)
+        with _lock:
+            _requested.pop(symbol, None)
+        if entry.get('no_data'):
+            return private_json({'error': 'No data found for that ticker. Check the spelling, or type the numbers in.'}, 404)
+        return private_json(entry)
+
     def public_lookup():
         # Off until the data provider's terms allow public lookups.
         return os.getenv('VALUATION_PUBLIC_LOOKUP', '').strip() == '1'
@@ -264,7 +334,7 @@ def register(app, host):
         except Busy:
             return jsonify({'error': 'Too many lookups right now. Wait a minute or type the numbers in.'}), 429
         if result is None and not public:
-            result = snapshot(symbol)
+            return fetch_through_actions(symbol)
         if result is None:
             return jsonify({'error': 'No data found for that ticker. Type the numbers in instead.'}), 404
         return jsonify(result)
@@ -281,7 +351,15 @@ def register(app, host):
 
     @app.get('/api/private/valuation/<symbol>')
     def private_valuation_quote(symbol):
-        return host.require_auth() or quote_response(symbol, public=False)
+        error = host.require_auth()
+        if error:
+            return error
+        if 'since' not in request.args:
+            return quote_response(symbol, public=False)
+        try:
+            return fetch_result(ticker_symbol(symbol), request.args['since'])
+        except ValueError:
+            return jsonify({'error': 'That is not a valid ticker.'}), 400
 
     @app.get('/api/private/valuations')
     def valuations_get():

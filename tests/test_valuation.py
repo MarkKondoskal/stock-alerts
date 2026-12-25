@@ -1,11 +1,14 @@
 import os
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import requests
 
 WEB = Path(__file__).resolve().parents[1] / 'web'
-sys.path.insert(0, str(WEB))
+sys.path[:0] = [str(WEB), str(WEB.parent)]
 import app as dashboard
 import valuation
 
@@ -68,16 +71,71 @@ class ValuationTests(unittest.TestCase):
             self.assertEqual(self.client.get('/api/public/valuation/MU').status_code, 429)
             self.assertEqual(self.client.get('/api/private/valuation/MU', headers=AUTH).status_code, 200)
 
-    def test_owner_falls_back_to_the_watchlist_snapshot(self):
-        from datetime import datetime, timezone
+    def blocked(self, status=204):
+        """Yahoo refuses this server; GitHub answers workflow dispatches with `status`."""
+        reply = requests.Response()
+        reply.status_code = status
+        post = Mock(return_value=reply)
+        for patcher in (patch.object(valuation, 'fetch_info', side_effect=RuntimeError('blocked')),
+                        patch.object(valuation.requests, 'post', post),
+                        patch.object(dashboard, '_prepared_bundle', lambda: self.bundle)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
         now = datetime.now(timezone.utc).isoformat()
-        bundle = {'schema': 1, 'generated_at': now, 'watchlist': {'MU': {
+        self.bundle = {'schema': 1, 'generated_at': now, 'watchlist': {'MU': {
             'price': 100, 'price_as_of': None, 'currency': 'USD', 'valuations': {'PE': 20}, 'fetched_at': now}}}
-        with patch.object(valuation, 'fetch_info', side_effect=RuntimeError('blocked')), \
-                patch.object(dashboard, '_prepared_bundle', lambda: bundle):
-            body = self.client.get('/api/private/valuation/MU', headers=AUTH).get_json()
-            self.assertEqual((body['price'], body['eps'], body['snapshot']), (100, 5, True))
-            self.assertEqual(self.client.get('/api/private/valuation/ZZZ', headers=AUTH).status_code, 404)
+        self.files[valuation.QUOTES] = {}
+        return post
+
+    def get(self, symbol, **query):
+        return self.client.get(f'/api/private/valuation/{symbol}', headers=AUTH, query_string=query)
+
+    def test_blocked_lookup_goes_through_actions(self):
+        post = self.blocked()
+        first = self.get('GOOGL')
+        self.assertEqual(first.status_code, 202)
+        since = first.get_json()['since']
+        self.assertEqual(post.call_args.kwargs['json'], {'ref': 'main', 'inputs': {'ticker': 'GOOGL'}})
+        self.assertTrue(post.call_args.args[0].endswith('/o/r/actions/workflows/valuation_lookup.yml/dispatches'))
+        self.assertEqual(self.get('GOOGL').get_json()['since'], since)
+        self.assertEqual(post.call_count, 1)  # a second click does not start a second run
+        self.assertTrue(self.get('GOOGL', since=since).get_json()['pending'])
+        entry = {'ticker': 'GOOGL', 'price': 290, 'eps': 19, 'fetched_at': datetime.now(timezone.utc).isoformat()}
+        self.files[valuation.QUOTES] = {'GOOGL': entry}
+        self.assertEqual(self.get('GOOGL', since=since).get_json(), entry)
+        self.assertEqual(self.get('GOOGL').get_json(), entry)  # reused within the hour
+        self.assertEqual(post.call_count, 1)
+
+    def test_old_and_unknown_stored_lookups(self):
+        self.blocked()
+        old = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+        self.files[valuation.QUOTES] = {'GOOGL': {'price': 1, 'fetched_at': old}}
+        body = self.get('GOOGL').get_json()
+        self.assertTrue(body['pending'] and body['fallback']['old'])
+        since = self.get('ZZZ').get_json()['since']
+        self.files[valuation.QUOTES] = {'ZZZ': {'no_data': True, 'fetched_at': datetime.now(timezone.utc).isoformat()}}
+        self.assertEqual(self.get('ZZZ', since=since).status_code, 404)
+        self.assertEqual(self.get('ZZZ', since='yesterday').status_code, 400)
+
+    def test_snapshot_is_used_when_actions_cannot_start(self):
+        self.blocked(status=403)
+        body = self.get('MU').get_json()
+        self.assertEqual((body['price'], body['eps'], body['snapshot']), (100, 5, True))
+        self.assertEqual(self.get('ZZZ').status_code, 502)
+
+    def test_visitors_cannot_start_workflows(self):
+        post = self.blocked()
+        with patch.dict(os.environ, {'VALUATION_PUBLIC_LOOKUP': '1'}):
+            self.assertEqual(self.client.get('/api/public/valuation/GOOG').status_code, 404)
+        self.assertEqual(self.client.get('/api/private/valuation/GOOG').status_code, 401)
+        self.assertEqual(self.client.get('/api/private/valuation/GOOG?since=x').status_code, 401)
+        post.assert_not_called()
+
+    def test_stored_lookups_are_merged_and_bounded(self):
+        from alerts.fetch_valuation import KEEP, merge
+        quotes = {f'T{i}': {'fetched_at': f'2026-01-01T00:00:00.{i:06}+00:00'} for i in range(KEEP)}
+        merged = merge(quotes, 'GOOG', {'fetched_at': '2026-12-25T00:00:00+00:00'})
+        self.assertEqual((len(merged), 'GOOG' in merged, 'T0' in merged, 'T1' in merged), (KEEP, True, False, True))
 
     def test_save_without_alert_leaves_the_watchlist(self):
         self.assertEqual(self.client.post('/api/private/valuations/GOOG', json=VIEW, headers=AUTH).status_code, 200)
