@@ -1,0 +1,38 @@
+name: Valuation lookup
+
+# Started by the private dashboard when Yahoo does not answer the web server.
+on:
+  workflow_dispatch:
+    inputs:
+      ticker:
+        description: Ticker, e.g. GOOG or NOVO-B.CO
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  lookup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify private data repository
+        env:
+          DATA_REPOSITORY: ${{ vars.STOCKALERTS_DATA_REPOSITORY }}
+          GH_TOKEN: ${{ secrets.STOCKALERTS_DATA_TOKEN }}
+        run: |
+          test -n "$DATA_REPOSITORY" && test -n "$GH_TOKEN"
+          test "$(gh api "repos/$DATA_REPOSITORY" --jq .private)" = true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: web/requirements.txt
+      - run: pip install -q -r web/requirements.txt
+      - name: Fetch and store in the private repository
+        env:
+          STOCKALERTS_DATA_REPOSITORY: ${{ vars.STOCKALERTS_DATA_REPOSITORY }}
+          STOCKALERTS_DATA_BRANCH: ${{ vars.STOCKALERTS_DATA_BRANCH || 'main' }}
+          STOCKALERTS_DATA_TOKEN: ${{ secrets.STOCKALERTS_DATA_TOKEN }}
+        run: python alerts/fetch_valuation.py

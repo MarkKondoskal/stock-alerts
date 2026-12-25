@@ -269,6 +269,7 @@
       if (data.currency_warning) warnings.push(`It trades in ${data.currency} but reports in ${data.reports_in}. Check that the EPS is in ${data.currency}. The history below is in ${data.reports_in}.`);
       if (data.pe_warning) warnings.push("Price divided by EPS does not match the provider's own P/E. Check the EPS.");
       if (data.split_warning) warnings.push('The shares were split in this period, so check that older EPS is adjusted for it.');
+      if (data.old) warnings.push(`Could not refresh. These numbers are from ${String(data.fetched_at).slice(0, 10)}.`);
       if (data.snapshot) warnings.push('Live lookup failed. These are the saved watchlist numbers, with EPS worked out from price and P/E.');
       header.append(element('div', {}, element('h3', {textContent: data.name}),
         muted(`${data.ticker} · ${facts.join(' · ')} · ${data.snapshot ? 'saved watchlist data' : 'Yahoo Finance, may be delayed'}`)),
@@ -355,6 +356,22 @@
       })));
     }
 
+    // Yahoo refuses some servers, so GitHub Actions fetches the numbers instead.
+    async function waitForFetch(name, url, started, current) {
+      const begin = Date.now();
+      while (current === request && Date.now() - begin < 180000) {
+        status.textContent = `Getting ${name} through GitHub. This usually takes about a minute (${Math.round((Date.now() - begin) / 1000)} s)…`;
+        await new Promise(resolve => setTimeout(resolve, 5000));
+        if (current !== request) break;
+        let next;
+        try { next = await root.api(`${url}?since=${encodeURIComponent(started.since)}`); }
+        catch (error) { if (error.status && error.status < 500) throw error; continue; }
+        if (!next.pending) return next;
+      }
+      if (started.fallback) return started.fallback;
+      throw new Error('GitHub did not answer in time. Look up again in a minute, or type the numbers in.');
+    }
+
     async function lookup() {
       const name = symbol();
       if (!name) { status.textContent = 'Enter a ticker first.'; return; }
@@ -364,7 +381,10 @@
       try {
         const url = `/api/${mode}/valuation/${encodeURIComponent(name)}`;
         let next;
-        if (own) next = await root.api(url);
+        if (own) {
+          next = await root.api(url);
+          if (next.pending) next = await waitForFetch(name, url, next, current);
+        }
         else {
           const response = await fetch(url);
           next = await response.json();
