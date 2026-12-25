@@ -31,3 +31,12 @@ jobs:
       - run: |
           read -ra symbols <<< "$TICKERS"
           python web/check_valuation.py "${symbols[@]}"
+      - name: Shape of the raw statement
+        run: |
+          python -c "
+          import yfinance as yf
+          print(yf.__version__)
+          s = yf.Ticker('GOOG').income_stmt
+          print(type(s), getattr(s, 'shape', None))
+          print([i for i in s.index if 'EPS' in str(i)], list(s.columns))
+          "

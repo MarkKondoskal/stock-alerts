@@ -1,4 +1,5 @@
 """Valuation tab: company lookup, private saved views and price alerts."""
+import logging
 import math
 import os
 from collections import deque
@@ -51,8 +52,13 @@ def fetch_history(symbol):
     statement = company.income_stmt
     if statement is None or 'Diluted EPS' not in statement.index:
         return [], False
-    bars = company.history(period='6y', interval='1mo', auto_adjust=False)
-    closes = {(day.year, day.month): value for day, value in bars['Close'].items()} if len(bars) else {}
+    try:  # EPS is still worth showing without year-end prices.
+        start = min(statement.columns).date().replace(day=1).isoformat()
+        bars = company.history(start=start, interval='1mo', auto_adjust=False)
+        closes = {(day.year, day.month): value for day, value in bars['Close'].items()}
+    except Exception:
+        logging.getLogger(__name__).exception('Price history failed for %s', symbol)
+        bars, closes = {}, {}
     rows = [(day.date().isoformat(), eps, closes.get((day.year, day.month)))
             for day, eps in statement.loc['Diluted EPS'].items()]
     first = min((row[0] for row in rows), default='')
@@ -115,6 +121,7 @@ def lookup(symbol, client=None):
             raw, split = fetch_history(symbol)
             result.update(history=history_rows(raw, not result['currency_warning']), split_warning=split)
         except Exception:
+            logging.getLogger(__name__).exception('EPS history failed for %s', symbol)
             result.update(history=[], split_warning=False)
     with _lock:
         if len(_cache) >= CACHE_SIZE:
