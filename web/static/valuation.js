@@ -44,7 +44,7 @@
     {key: 'growth', label: 'EPS growth per year', unit: '%', start: 10, range: [-20, 50, 0.5]},
     {key: 'multiple', label: 'P/E in year 5', unit: '×', start: 20, range: [1, 60, 0.5]},
     {key: 'required', label: 'Return you want per year', unit: '%', start: 10, range: [0, 30, 0.5]}];
-  const LOCAL = 'valuationViews';
+  const LOCAL = 'valuationViews', LOCAL_MODELS = 'valuationModels';
   const views = {};
   let ids = 0;
 
@@ -71,9 +71,10 @@
     node.textContent = text;
     parent.append(node);
   }
-  function localViews() {
-    try { return JSON.parse(localStorage.getItem(LOCAL)) || {}; } catch { return {}; }
+  function stored(key) {
+    try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
   }
+  const localViews = () => stored(LOCAL);
 
   function build(mode) {
     const host = document.getElementById('valuation-' + mode);
@@ -99,7 +100,9 @@
         if (!range) company = symbol();
         if (range) sliders[key].value = input.value;
         if (key === 'required') cash?.setRequired(input.value);
+        if (key === 'price') cash?.setPrice(input.value);
         draw();
+        showPreference();
       };
       hints[key] = element('div', {className: 'valuation-chips'});
       const row = element('div', {className: 'valuation-field'},
@@ -168,8 +171,9 @@
     const INTRO = {pe: 'What would you earn over five years if you are right? Based on earnings and P/E, without dividends. A calculator, not advice.',
       cash: 'What is the company worth today, based on the cash it makes over ten years and after? A calculator, not advice.'};
     const intro = muted(INTRO.pe);
-    // Only the private page loads the cash flow model.
-    const cash = own && root.CashFlow ? root.CashFlow.build({element, button, muted, onRequired(value) { set('required', value); draw(); }}) : null;
+    const cash = root.CashFlow ? root.CashFlow.build({element, button, muted, manual: !own,
+      onRequired(value) { set('required', value); draw(); },
+      onPrice(value) { set('price', value); company = symbol(); draw(); showPreference(); }}) : null;
     let model = 'pe', models = {};
     const picks = {pe: button('P/E', () => useModel('pe')), cash: button('Cash flow', () => useModel('cash'))};
     const prefer = button('', () => rememberModel(), 'valuation-chip');
@@ -196,18 +200,25 @@
       const mine = company && models[company];
       prefer.hidden = !company || mine === model;
       prefer.textContent = `Prefer ${NAMES[model]} for ${company}`;
-      if (company && mine === model) modelStatus.textContent = `Your model for ${company}`;
+      modelStatus.textContent = company && mine === model ? `Your model for ${company}` : '';
     }
     async function rememberModel() {
       const name = company, wanted = model;
       prefer.disabled = true;
+      if (!own) {
+        const next = {...models, [name]: wanted};
+        try { localStorage.setItem(LOCAL_MODELS, JSON.stringify(next)); models = next; showPreference(); }
+        catch { modelStatus.textContent = 'This browser would not save it.'; }
+        prefer.disabled = false;
+        return;
+      }
       modelStatus.textContent = 'Saving…';
       let failed = '';
       try { models = (await root.api('/api/private/valuation-models/' + encodeURIComponent(name), {method: 'POST', body: JSON.stringify({model: wanted})})).models; }
       catch (error) { failed = error.message; }
       prefer.disabled = false;
-      modelStatus.textContent = failed;
       showPreference();
+      if (failed) modelStatus.textContent = failed;
     }
 
     const read = () => Object.fromEntries(FIELDS.map(({key}) => [key, inputs[key].value === '' ? NaN : Number(inputs[key].value)]));
@@ -385,6 +396,7 @@
       company = name;
       currency = view.currency || '';
       set('price', view.price); set('eps', view.eps);
+      cash?.setPrice(view.price);
       applyAssumptions(view);
       useModel('pe'); // saved views hold P/E assumptions
       status.textContent = `Your view of ${name} from ${view.date}, with the price from that day.${find.hidden ? '' : ' Look up to compare it with today.'}`;
@@ -467,6 +479,12 @@
       // One company's numbers must never sit under another ticker.
       if (company && company !== symbol()) clear();
     };
+    // Without a lookup, a finished ticker is enough to open the preferred model.
+    ticker.onchange = () => {
+      if (own || !find.hidden || !symbol() || company === symbol()) return;
+      company = symbol();
+      useModel(models[company] || model);
+    };
 
     async function change(work) {
       const all = [...store.querySelectorAll('button')];
@@ -518,13 +536,14 @@
             const response = await fetch('/api/public/valuation');
             const settings = response.ok ? await response.json() : {};
             find.hidden = !settings.lookup;
-            if (find.hidden && !company) status.replaceChildren('Type in the price and EPS. You can find both on ',
+            if (find.hidden && !company) status.replaceChildren('Type in the numbers. You can find them on ',
               element('a', {href: 'https://stockanalysis.com/', target: '_blank', rel: 'noopener noreferrer', textContent: 'stockanalysis.com ↗'}), '.');
           }
           saved = own ? await root.api('/api/private/valuations') : localViews();
           render();
         } catch (error) { status.textContent = error.message; }
         if (!cash) return;
+        if (!own) { models = stored(LOCAL_MODELS); showPreference(); return; }
         try { models = await root.api('/api/private/valuation-models'); modelStatus.textContent = ''; showPreference(); }
         catch (error) { modelStatus.textContent = error.message; }
       },
