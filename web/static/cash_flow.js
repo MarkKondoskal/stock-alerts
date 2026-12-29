@@ -1,4 +1,4 @@
-// The cash flow model inside the private Valuation tab.
+// The cash flow model inside the Valuation tab.
 (function (root) {
   const YEARS = 10, FULL = 5; // your growth for five years, then it slows to the long-term rate
   function growthIn(year, growth, terminal) {
@@ -59,36 +59,39 @@
   if (!root.document) return;
 
   let ids = 0;
-  function build({element, button, muted, onRequired}) {
+  // With `manual`, visitors can type in the figures a lookup would have loaded.
+  function build({element, button, muted, onRequired, onPrice, manual = false}) {
     const round = (n, places = 1) => Number(n.toFixed(places));
-    let data = null, price = 0, currency = '', scale = 1e9, chosen = null;
-    const inputs = {}, sliders = {}, cases = {};
+    let data = null, price = 0, currency = '', scale = 1e9, chosen = null, typed = false;
+    const inputs = {}, sliders = {}, cases = {}, rows = {};
 
     const notice = element('ul', {className: 'valuation-warnings', hidden: true});
     const empty = muted('');
+    empty.classList.add('valuation-hint');
     const fields = element('div', {className: 'valuation-card'}, element('h3', {textContent: 'Your assumptions'}));
     const chips = element('div', {className: 'valuation-chips'});
     const growthChips = element('div', {className: 'valuation-chips'});
     const labels = {};
-    for (const [key, label, start, range] of [['fcf', 'Free cash flow to start from', ''],
+    for (const [key, label, start, range] of [['price', 'Share price', ''], ['shares', 'Shares outstanding (billion)', ''], ['fcf', 'Free cash flow to start from', ''],
       ['growth', 'Growth per year, years 1 to 5 (%)', 10, [-20, 50, 0.5]],
       ['terminal', 'Growth per year after year 10 (%)', 3, [0, 5, 0.25]],
       ['required', 'Return you want per year (%)', 10, [0, 30, 0.5]]]) {
       const id = `cash-flow-${key}-${ids++}`;
       const input = inputs[key] = element('input', {id, type: 'number', step: 'any', inputMode: 'decimal', value: start});
-      const typed = () => {
+      const changed = () => {
         if (key === 'fcf') chosen = 'own';
         if (key === 'required') onRequired(input.value);
+        if (key === 'price') onPrice?.(input.value);
         draw();
       };
-      input.oninput = () => { if (range) sliders[key].value = input.value; typed(); };
+      input.oninput = () => { if (range) sliders[key].value = input.value; changed(); };
       labels[key] = element('label', {htmlFor: id, textContent: label});
-      const row = element('div', {className: 'valuation-field'}, labels[key], input);
+      const row = rows[key] = element('div', {className: 'valuation-field'}, labels[key], input);
       if (range) {
         const slider = sliders[key] = element('input', {type: 'range', min: range[0], max: range[1], step: range[2]});
         slider.value = start;
         slider.setAttribute('aria-label', label + ' slider');
-        slider.oninput = () => { input.value = slider.value; typed(); };
+        slider.oninput = () => { input.value = slider.value; changed(); };
         row.append(slider);
       }
       if (key === 'fcf') row.append(chips);
@@ -97,7 +100,8 @@
     }
     const stockPay = element('input', {type: 'checkbox', checked: true});
     stockPay.onchange = () => { choose(chosen); draw(); };
-    chips.after(element('label', {className: 'valuation-check'}, stockPay, 'Count stock pay as a cost'));
+    const stockPayRow = element('label', {className: 'valuation-check'}, stockPay, 'Count stock pay as a cost');
+    chips.after(stockPayRow);
 
     const verdict = element('p', {className: 'valuation-verdict'});
     const kpi = label => {
@@ -155,7 +159,8 @@
     function draw() {
       if (!data || data.group === 'blocked') return;
       for (const chip of chips.children) if (chosen === 'own') chip.setAttribute('aria-pressed', 'false');
-      const v = read(), ok = valid(v);
+      if (typed) { price = number('price'); data.shares = number('shares') * scale; }
+      const v = read(), ok = valid(v) && price > 0 && data.shares > 0;
       for (const [name, step] of [['bear', -6], ['bull', 6]]) {
         if (!cases[name].edited && Number.isFinite(v.growth)) cases[name].input.value = round(Math.max(v.growth + step, -90));
       }
@@ -167,7 +172,7 @@
         worth.className = '';
         verdict.textContent = v.fcf <= 0
           ? 'Free cash flow is not positive here, so there is nothing to grow. Pick another starting point, type in what you expect in a normal year, or use P/E.'
-          : v.required <= v.terminal ? 'The return you want must be higher than the growth after year 10.' : 'Fill in all four numbers to see your result.';
+          : v.required <= v.terminal ? 'The return you want must be higher than the growth after year 10.' : `Fill in ${typed ? 'the numbers' : 'all four numbers'} to see your result.`;
         return;
       }
       const r = value(v), each = perShare(r.total), need = neededGrowth(price / data.unit * data.shares, v);
@@ -190,9 +195,27 @@
       }
     }
 
+    function showTyped(next) {
+      data = {shares: NaN, currency: '', unit: 1, group: ''};
+      scale = 1e9;
+      currency = next?.currency || '';
+      set('price', next?.price ?? ''); set('shares', ''); set('fcf', ''); set('growth', 10); set('terminal', 3);
+      labels.fcf.textContent = 'Free cash flow to start from (billion)';
+      cases.bear.edited = cases.bull.edited = false;
+      growthChips.replaceChildren();
+      balance.textContent = '';
+      empty.textContent = 'Use the same currency everywhere, and count every share class. Millions work too, if you use them for both shares and free cash flow. This model does not suit banks and insurers.';
+      body.hidden = false;
+      draw();
+    }
+
     function show(next) {
       data = next?.cash_flow || null;
       notice.hidden = true;
+      typed = manual && !data;
+      rows.price.hidden = rows.shares.hidden = !typed;
+      stockPayRow.hidden = chips.hidden = past.hidden = typed;
+      if (typed) { showTyped(next); return; }
       const reason = !next ? 'Look up a company to use its cash flow.'
         : !data ? 'There are no cash flow figures in this lookup. Use P/E, or look it up again later.'
           : data.group === 'blocked' ? 'Banks and insurers handle other people\'s money, so free cash flow does not show what they earn. Use P/E for this one.' : '';
@@ -228,7 +251,8 @@
       draw();
     }
     show(null);
-    return {host, show, setRequired(next) { set('required', next); draw(); }};
+    return {host, show, setRequired(next) { set('required', next); draw(); },
+      setPrice(next) { if (typed) { set('price', next); draw(); } }};
   }
   root.CashFlow = {build};
 })(typeof window === 'undefined' ? globalThis : window);

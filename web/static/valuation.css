@@ -59,6 +59,7 @@
 .valuation-shell ul.valuation-warnings{margin:0 0 16px}
 .valuation-shell .valuation-check{grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:13px;color:#d4d4d8;cursor:pointer}
 .valuation-shell .valuation-check input{width:18px;height:18px;padding:0;margin:0;accent-color:#6366f1}
+.valuation-shell .valuation-hint:not(:empty){margin-bottom:16px}
 .valuation-notes{display:grid;gap:8px;margin-top:16px}
 .valuation-shell .valuation-flows td{text-align:right;color:#d4d4d8}.valuation-shell .valuation-flows th{text-align:right}
 .valuation-shell .valuation-flows th{white-space:normal}.valuation-shell .valuation-flows th:first-child{text-align:left}
