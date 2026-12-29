@@ -527,6 +527,10 @@
         }, `Saved ${name} in this browser.`));
     }
 
+    if (!own) { // The server can be slow to say whether lookup is on; typing must work before that.
+      find.hidden = true;
+      models = stored(LOCAL_MODELS);
+    }
     useModel('pe');
     draw();
     return {
