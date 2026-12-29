@@ -10,6 +10,7 @@ import requests
 WEB = Path(__file__).resolve().parents[1] / 'web'
 sys.path[:0] = [str(WEB), str(WEB.parent)]
 import app as dashboard
+import cash_flow
 import valuation
 
 ENV = {'DASHBOARD_PASSWORD': 'pw', 'GITHUB_TOKEN': 't', 'GITHUB_REPOSITORY': 'o/r',
@@ -24,7 +25,9 @@ class ValuationTests(unittest.TestCase):
         valuation.reset()
         self.client = dashboard.app.test_client()
         self.files = {valuation.PATH: {}, valuation.WATCHLIST: {'MU': {'price_targets': [50], 'valuation_targets': {}}}}
+        self.files[valuation.MODELS] = {}
         for patcher in (patch.dict(os.environ, ENV),
+                        patch.object(cash_flow, 'fetch', lambda symbol, info: {'rows': []}),
                         patch.object(dashboard, 'get_file', lambda path, data=False: (__import__('copy').deepcopy(self.files[path]), 'a' * 40)),
                         patch.object(dashboard, 'put_file', lambda path, content, message, sha, data=False: self.files.__setitem__(path, content)),
                         patch.object(valuation, 'fetch_info', lambda symbol: INFO),
@@ -45,6 +48,22 @@ class ValuationTests(unittest.TestCase):
         with patch.object(valuation, 'fetch_history', side_effect=RuntimeError('offline')):
             body = self.client.get('/api/private/valuation/GOOG', headers=AUTH).get_json()
         self.assertEqual((body['eps'], body['history']), (8.13, []))
+
+    def test_quote_survives_missing_cash_flow(self):
+        with patch.object(cash_flow, 'fetch', side_effect=RuntimeError('offline')):
+            body = self.get('GOOG').get_json()
+        self.assertEqual((body['eps'], body['cash_flow']), (8.13, None))
+
+    def test_preferred_model_is_remembered_per_company(self):
+        url = '/api/private/valuation-models'
+        self.assertEqual(self.client.get(url).status_code, 401)
+        self.assertEqual(self.client.post(url + '/GOOG', json={'model': 'cash'}).status_code, 401)
+        self.client.post(url + '/GOOG', json={'model': 'cash'}, headers=AUTH)
+        self.client.post(url + '/MU', json={'model': 'pe'}, headers=AUTH)
+        self.assertEqual(self.client.get(url, headers=AUTH).get_json(), {'GOOG': 'cash', 'MU': 'pe'})
+        for symbol, body in (('GOOG', {'model': 'dcf'}), ('GOOG', ['cash']), ('G G', {'model': 'pe'})):
+            self.assertEqual(self.client.post(f'{url}/{symbol}', json=body, headers=AUTH).status_code, 400)
+        self.assertEqual(self.files[valuation.PATH], {})
 
     def test_estimated_eps_handles_splits_once(self):
         from datetime import date

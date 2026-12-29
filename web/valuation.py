@@ -11,10 +11,12 @@ from uuid import uuid4
 import requests
 from flask import jsonify, request
 
+import cash_flow
 from watchlist_rules import ticker_symbol, validate_watchlist
 
 PATH = 'valuation/valuations.json'
 WATCHLIST = 'alerts/watchlist.json'
+MODELS = 'valuation/models.json'  # the preferred model per company
 QUOTES = 'valuation/quotes.json'  # written by alerts/fetch_valuation.py
 WORKFLOW = 'valuation_lookup.yml'
 QUOTE_SECONDS, FETCH_SECONDS = 3600, 180  # reuse a stored lookup; wait for a requested one
@@ -153,7 +155,8 @@ def lookup(symbol, client=None):
                 raise Busy()
             _calls.append((now, client))
     try:
-        result = project(fetch_info(symbol), symbol)
+        info = fetch_info(symbol)
+        result = project(info, symbol)
     except Exception as exc:  # yfinance raises many unrelated types
         logging.getLogger(__name__).warning('Live lookup failed: %s', type(exc).__name__)
         result = None
@@ -164,6 +167,11 @@ def lookup(symbol, client=None):
         except Exception:
             logging.getLogger(__name__).exception('EPS history failed for %s', symbol)
             result.update(history=[], split_warning=False)
+        try:
+            result['cash_flow'] = cash_flow.fetch(symbol, info)
+        except Exception:
+            logging.getLogger(__name__).exception('Cash flow failed for %s', symbol)
+            result['cash_flow'] = None
     with _lock:
         if len(_cache) >= CACHE_SIZE:
             _cache.clear()
@@ -371,6 +379,41 @@ def register(app, host):
         except (requests.RequestException, ValueError, KeyError, TypeError, RuntimeError):
             app.logger.exception('Saved valuations unavailable')
             return private_json({'error': 'Could not load saved valuations.'}, 502)
+
+    @app.get('/api/private/valuation-models')
+    def valuation_models_get():
+        error = host.require_auth()
+        if error:
+            return error
+        try:
+            return private_json(read(MODELS, {})[0])
+        except (requests.RequestException, ValueError, KeyError, TypeError, RuntimeError):
+            app.logger.exception('Preferred models unavailable')
+            return private_json({'error': 'Could not load your preferred models.'}, 502)
+
+    @app.post('/api/private/valuation-models/<symbol>')
+    def valuation_models_post(symbol):
+        """Remember which model to open for a company."""
+        error = host.require_auth()
+        if error:
+            return error
+        body = request.get_json(silent=True)
+        model = body.get('model') if isinstance(body, dict) else None
+        try:
+            symbol = ticker_symbol(symbol)
+            if model not in ('pe', 'cash'):
+                raise ValueError('Unknown valuation model.')
+        except ValueError as exc:
+            return private_json({'error': str(exc)}, 400)
+        try:
+            models, sha = read(MODELS, {})
+            if models.get(symbol) != model:
+                models[symbol] = model
+                write(MODELS, models, sha, f'Prefer a valuation model for {symbol}')
+        except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
+            app.logger.exception('Preferred model save failed')
+            return private_json({'error': 'Could not remember it. Try again.'}, 502)
+        return private_json({'models': models})
 
     @app.post('/api/private/valuations/<symbol>')
     def valuations_post(symbol):
