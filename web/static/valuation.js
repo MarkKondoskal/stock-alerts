@@ -98,6 +98,7 @@
       input.oninput = () => {
         if (!range) company = symbol();
         if (range) sliders[key].value = input.value;
+        if (key === 'required') cash?.setRequired(input.value);
         draw();
       };
       hints[key] = element('div', {className: 'valuation-chips'});
@@ -107,7 +108,11 @@
         const slider = sliders[key] = element('input', {type: 'range', min: range[0], max: range[1], step: range[2]});
         slider.value = start;
         slider.setAttribute('aria-label', label + ' slider');
-        slider.oninput = () => { input.value = slider.value; draw(); };
+        slider.oninput = () => {
+          input.value = slider.value;
+          if (key === 'required') cash?.setRequired(input.value);
+          draw();
+        };
         row.append(slider);
       }
       row.append(hints[key]);
@@ -159,9 +164,51 @@
     const store = element('div', {className: 'valuation-card'}, element('h3', {textContent: 'Save your reasoning'}), note, buttons, saveStatus, list,
       muted(own ? 'Views and notes stay in your private data repository. A price target you add also shows on your public Watchlist.' : 'Saved in this browser only. Nobody else can see it.'));
 
-    host.replaceChildren(element('h2', {textContent: 'Valuation'}),
-      muted('What would you earn over five years if you are right? Based on earnings and P/E, without dividends. A calculator, not advice.'),
-      form, quick, status, header, element('div', {className: 'valuation-columns'}, fields, result), scenarios, past, grid, store);
+    const earnings = element('div', {}, element('div', {className: 'valuation-columns'}, fields, result), scenarios, past, grid, store);
+    const INTRO = {pe: 'What would you earn over five years if you are right? Based on earnings and P/E, without dividends. A calculator, not advice.',
+      cash: 'What is the company worth today, based on the cash it makes over ten years and after? A calculator, not advice.'};
+    const intro = muted(INTRO.pe);
+    // Only the private page loads the cash flow model.
+    const cash = own && root.CashFlow ? root.CashFlow.build({element, button, muted, onRequired(value) { set('required', value); draw(); }}) : null;
+    let model = 'pe', models = {};
+    const picks = {pe: button('P/E', () => useModel('pe')), cash: button('Cash flow', () => useModel('cash'))};
+    const prefer = button('', () => rememberModel(), 'valuation-chip');
+    const modelStatus = element('span', {className: 'valuation-muted'});
+    modelStatus.setAttribute('role', 'status');
+    const choice = element('div', {className: 'valuation-models', hidden: !cash},
+      element('div', {className: 'valuation-switch'}, picks.pe, picks.cash), prefer, modelStatus);
+    choice.firstChild.setAttribute('role', 'group');
+    choice.firstChild.setAttribute('aria-label', 'Valuation model');
+
+    host.replaceChildren(element('h2', {textContent: 'Valuation'}), intro, form, quick, status, header, choice, earnings, ...(cash ? [cash.host] : []));
+
+    const NAMES = {pe: 'P/E', cash: 'Cash flow'};
+    function useModel(next) {
+      model = cash ? next : 'pe';
+      earnings.hidden = model !== 'pe';
+      if (cash) cash.host.hidden = model !== 'cash';
+      intro.textContent = INTRO[model];
+      for (const name of Object.keys(picks)) picks[name].setAttribute('aria-pressed', String(name === model));
+      modelStatus.textContent = '';
+      showPreference();
+    }
+    function showPreference() {
+      const mine = company && models[company];
+      prefer.hidden = !company || mine === model;
+      prefer.textContent = `Prefer ${NAMES[model]} for ${company}`;
+      if (company && mine === model) modelStatus.textContent = `Your model for ${company}`;
+    }
+    async function rememberModel() {
+      const name = company, wanted = model;
+      prefer.disabled = true;
+      modelStatus.textContent = 'Saving…';
+      let failed = '';
+      try { models = (await root.api('/api/private/valuation-models/' + encodeURIComponent(name), {method: 'POST', body: JSON.stringify({model: wanted})})).models; }
+      catch (error) { failed = error.message; }
+      prefer.disabled = false;
+      modelStatus.textContent = failed;
+      showPreference();
+    }
 
     const read = () => Object.fromEntries(FIELDS.map(({key}) => [key, inputs[key].value === '' ? NaN : Number(inputs[key].value)]));
     const readCase = name => ({growth: cases[name].growth.value === '' ? NaN : Number(cases[name].growth.value), multiple: Number(cases[name].multiple.value)});
@@ -265,7 +312,7 @@
       // History in another currency must not be compared with, or used as, EPS.
       const same = !data.currency_warning, strange = same && unusualEps(data.eps, rows);
       if (strange) warnings.push(`EPS over the last 12 months (${round(data.eps, 2)}) is far above the company's earlier years. Check for one-off gains or a cycle peak before you grow it for five years.`);
-      if (!(data.eps > 0)) warnings.push('No trailing profit, so this method does not fit as it is.');
+      if (!(data.eps > 0)) warnings.push('No trailing profit, so the P/E model does not fit as it is.');
       if (data.currency_warning) warnings.push(`It trades in ${data.currency} but reports in ${data.reports_in}. Check that the EPS is in ${data.currency}. The history below is in ${data.reports_in}.`);
       if (data.pe_warning) warnings.push("Price divided by EPS does not match the provider's own P/E. Check the EPS.");
       if (data.split_warning) warnings.push('The shares were split in this period, so check that older EPS is adjusted for it.');
@@ -316,6 +363,8 @@
       cases.bear.edited = cases.bull.edited = false;
       status.textContent = saveStatus.textContent = '';
       showCompany(null);
+      cash?.show(null);
+      useModel(model);
       draw();
     }
 
@@ -325,6 +374,7 @@
         cases[name].edited = Boolean(view[name]);
         if (view[name]) for (const key of ['growth', 'multiple']) cases[name][key].value = view[name][key];
       }
+      cash?.setRequired(view.required);
       note.value = view.note || '';
     }
 
@@ -336,6 +386,7 @@
       currency = view.currency || '';
       set('price', view.price); set('eps', view.eps);
       applyAssumptions(view);
+      useModel('pe'); // saved views hold P/E assumptions
       status.textContent = `Your view of ${name} from ${view.date}, with the price from that day.${find.hidden ? '' : ' Look up to compare it with today.'}`;
       draw();
       host.scrollIntoView({block: 'start'});
@@ -398,6 +449,8 @@
         currency = next.currency;
         set('price', next.price); set('eps', next.eps ?? '');
         showCompany(next);
+        cash?.show(next);
+        useModel(fresh ? models[name] || 'pe' : model);
         status.textContent = '';
         if (previous && next.eps > 0) {
           const change = (now, then) => `${now >= then ? '+' : ''}${((now / then - 1) * 100).toFixed(0)}%`;
@@ -456,6 +509,7 @@
         }, `Saved ${name} in this browser.`));
     }
 
+    useModel('pe');
     draw();
     return {
       async refresh() {
@@ -470,6 +524,9 @@
           saved = own ? await root.api('/api/private/valuations') : localViews();
           render();
         } catch (error) { status.textContent = error.message; }
+        if (!cash) return;
+        try { models = await root.api('/api/private/valuation-models'); modelStatus.textContent = ''; showPreference(); }
+        catch (error) { modelStatus.textContent = error.message; }
       },
       show(name) { ticker.value = name; ticker.oninput(); return lookup(); }
     };
